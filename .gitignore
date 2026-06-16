@@ -1,5 +1,5 @@
 .tmp_del
-
+logs
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -88,9 +88,6 @@ poetry.lock
 .pdm.toml
 .pdm-python
 .pdm-build/
-
-# uv
-uv.lock
 
 # IDEs / editors
 .vscode/

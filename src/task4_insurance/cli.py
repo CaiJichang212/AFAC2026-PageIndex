@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+from .agent import OpenAICompatibleLLM, answer_question
+from .audit import AuditWriter
+from .config import AppConfig
+from .pageindex_adapter import PageIndexAdapter
+from .question_loader import Question, load_insurance_questions
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Task4 insurance A-list PageIndex QA pipeline")
+    parser.add_argument("--model", default=None, help="OpenAI-compatible model name; defaults to docs/模型配置.md")
+    parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
+    parser.add_argument("--api-key-env", default=None, help="Environment variable name for API key")
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    prepare = subparsers.add_parser("prepare-index", help="Build or reuse PageIndex cache for the 16 insurance PDFs")
+    prepare.add_argument("--force", action="store_true", help="Re-index all insurance PDFs")
+
+    run_a = subparsers.add_parser("run-a", help="Answer all insurance A-list questions")
+    run_a.add_argument("--run-id", default=None, help="Run directory name under data/processed_data/task4_insurance/runs")
+    run_a.add_argument("--force-index", action="store_true", help="Re-index PDFs before answering")
+    run_a.add_argument("--qids", nargs="+", default=None, help="Optional subset of question ids to run, e.g. ins_a_001 ins_a_002")
+    run_a.add_argument("--limit", type=int, default=None, help="Optional max number of filtered questions to run")
+
+    inspect = subparsers.add_parser("inspect-question", help="Run one question and print its audited result")
+    inspect.add_argument("qid", help="Question id, e.g. ins_a_001")
+    inspect.add_argument("--run-id", default=None, help="Run directory name")
+    inspect.add_argument("--force-index", action="store_true", help="Re-index PDFs before answering")
+
+    args = parser.parse_args(argv)
+    config = AppConfig.default(model_name=args.model, base_url=args.base_url, api_key_env=args.api_key_env)
+
+    if args.command == "prepare-index":
+        return _prepare_index(config, force=args.force)
+    if args.command == "run-a":
+        return _run_questions(config, run_id=args.run_id, force_index=args.force_index, qids=args.qids, limit=args.limit)
+    if args.command == "inspect-question":
+        return _inspect_question(config, qid=args.qid, run_id=args.run_id, force_index=args.force_index)
+    parser.error(f"Unknown command: {args.command}")
+    return 2
+
+
+def _prepare_index(config: AppConfig, *, force: bool = False) -> int:
+    adapter = PageIndexAdapter(config)
+    started = time.perf_counter()
+    manifest = adapter.prepare_index(force=force)
+    elapsed = time.perf_counter() - started
+    print(json.dumps({"manifest": str(config.pageindex_manifest_path), "documents": len(manifest["documents"]), "seconds": elapsed}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _run_questions(
+    config: AppConfig,
+    *,
+    run_id: str | None = None,
+    force_index: bool = False,
+    qids: list[str] | None = None,
+    limit: int | None = None,
+) -> int:
+    questions = load_insurance_questions(config)
+    questions = _filter_questions(questions, qids=qids, limit=limit)
+    run_dir = _run_dir(config, run_id)
+    audit = AuditWriter(run_dir)
+    audit.write_meta(_run_meta(config, run_dir, len(questions)))
+
+    adapter = PageIndexAdapter(config)
+    all_doc_ids = sorted({doc_id for question in questions for doc_id in question.doc_ids}, key=int)
+    _timed(audit, "summary", "prepare_index", lambda: adapter.prepare_index(force=force_index, doc_ids=all_doc_ids))
+    llm = OpenAICompatibleLLM(config)
+
+    for question in questions:
+        _answer_one(question, adapter, llm, audit)
+    audit.write_answer_csv()
+    print(json.dumps({"run_dir": str(run_dir), "answer_csv": str(run_dir / "answer.csv")}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _inspect_question(config: AppConfig, *, qid: str, run_id: str | None = None, force_index: bool = False) -> int:
+    questions = load_insurance_questions(config)
+    question_by_id = {question.qid: question for question in questions}
+    if qid not in question_by_id:
+        raise KeyError(f"Unknown insurance A-list qid: {qid}")
+
+    run_dir = _run_dir(config, run_id) / qid
+    audit = AuditWriter(run_dir)
+    audit.write_meta(_run_meta(config, run_dir, 1))
+    adapter = PageIndexAdapter(config)
+    _timed(audit, qid, "prepare_index", lambda: adapter.prepare_index(force=force_index, doc_ids=question_by_id[qid].doc_ids))
+    llm = OpenAICompatibleLLM(config)
+
+    result = _answer_one(question_by_id[qid], adapter, llm, audit)
+    audit.write_answer_csv()
+    print(json.dumps({"qid": qid, "answer": result.answer, "run_dir": str(run_dir), "usage": result.usage.asdict()}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _answer_one(question: Question, adapter: PageIndexAdapter, llm: OpenAICompatibleLLM, audit: AuditWriter):
+    started = time.perf_counter()
+    try:
+        result = answer_question(question, adapter.scoped(question.doc_ids), llm)
+    except Exception as exc:
+        audit.record_error(question.qid, "answer_question", repr(exc))
+        raise
+    finally:
+        audit.record_timing(question.qid, "answer_question", time.perf_counter() - started)
+
+    audit.record_result(result)
+    for call in result.model_calls:
+        audit.record_usage(question.qid, call["stage"], call.get("model", ""), call["usage"])
+    return result
+
+
+def _timed(audit: AuditWriter, qid: str, stage: str, fn):
+    started = time.perf_counter()
+    try:
+        return fn()
+    except Exception as exc:
+        audit.record_error(qid, stage, repr(exc))
+        raise
+    finally:
+        audit.record_timing(qid, stage, time.perf_counter() - started)
+
+
+def _run_dir(config: AppConfig, run_id: str | None) -> Path:
+    if not run_id:
+        run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return config.task_runs_root / run_id
+
+
+def _run_meta(config: AppConfig, run_dir: Path, question_count: int) -> dict[str, str | int]:
+    return {
+        "model": config.model_name,
+        "base_url": config.base_url,
+        "api_key_env": config.api_key_env,
+        "questions_path": str(config.questions_path),
+        "raw_insurance_dir": str(config.raw_insurance_dir),
+        "pageindex_source_dir": str(config.pageindex_source_dir),
+        "pageindex_workspace": str(config.pageindex_workspace),
+        "pageindex_manifest_path": str(config.pageindex_manifest_path),
+        "run_dir": str(run_dir),
+        "domain": "insurance",
+        "split": "A",
+        "question_count": question_count,
+    }
+
+
+def _filter_questions(questions: list[Question], *, qids: list[str] | None, limit: int | None) -> list[Question]:
+    filtered = questions
+    if qids:
+        qid_set = set(qids)
+        known_qids = {question.qid for question in questions}
+        unknown_qids = [qid for qid in qids if qid not in known_qids]
+        if unknown_qids:
+            raise KeyError(f"Unknown insurance A-list qid(s): {', '.join(unknown_qids)}")
+        filtered = [question for question in questions if question.qid in qid_set]
+    if limit is not None:
+        if limit < 1:
+            raise ValueError("--limit must be a positive integer")
+        filtered = filtered[:limit]
+    return filtered
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
