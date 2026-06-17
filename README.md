@@ -44,7 +44,11 @@ uv run python -m task4_insurance.cli prepare-index > logs/prepare-index-a-insura
 2. 运行全部保险 A 榜题目
 
 ```bash
-uv run python -m task4_insurance.cli run-a > logs/run-a-insurance-all.log 2>&1 &
+uv run python -m task4_insurance.cli --model glm-5.1 run-a --run-id insurance_a_full_glm5.1 > logs/run-a-insurance-all-glm5.1.log 2>&1 &
+uv run python -m task4_insurance.cli --model deepseek-v4-pro run-a --run-id insurance_a_full_deepseek-v4-pro > logs/run-a-insurance-all-deseek-v4-pro.log 2>&1 &
+uv run python -m task4_insurance.cli --model kimi-k2.6 run-a --run-id insurance_a_full_kimi-k2.6 > logs/run-a-insurance-all-kimi-k2.6.log 2>&1 &
+uv run python -m task4_insurance.cli --model minimax-m3 run-a --run-id insurance_a_full_minimax-m3 > logs/run-a-insurance-all-minimax-m3.log 2>&1 &
+
 ```
 
 3. 单题调试

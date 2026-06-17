@@ -169,9 +169,55 @@ def _page_title(page_text: str, page_num: int) -> str:
 
 
 def _page_summary(page_text: str) -> str:
-    summary = _normalize_text(page_text)
-    return summary[:240]
+    lines = [_normalize_text(line) for line in page_text.splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+
+    fragments: list[str] = []
+    seen: set[str] = set()
+
+    def add_fragment(fragment: str) -> None:
+        if not fragment or fragment in seen:
+            return
+        seen.add(fragment)
+        fragments.append(fragment)
+
+    for line in lines[:3]:
+        add_fragment(line[:120])
+
+    for line in lines:
+        if _looks_important(line):
+            add_fragment(line[:160])
+        if len(" | ".join(fragments)) >= 420:
+            break
+
+    summary = " | ".join(fragments)
+    return summary[:480]
 
 
 def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _looks_important(line: str) -> bool:
+    keywords = (
+        "借款",
+        "保单贷款",
+        "现金价值",
+        "个人账户价值",
+        "退保费用",
+        "费用补偿",
+        "补偿原则",
+        "责任免除",
+        "免赔额",
+        "有效客票",
+        "营运交通工具",
+        "交通工具内",
+        "个人养老金",
+    )
+    if any(keyword in line for keyword in keywords):
+        return True
+    if any(token in line for token in ("=", "%", "比例", "公式")):
+        return True
+    return bool(re.search(r"\d", line) and any(token in line for token in ("元", "万", "年", "%")))

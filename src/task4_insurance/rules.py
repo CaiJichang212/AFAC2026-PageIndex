@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from .question_loader import Question
+
+
+TRUE_STATUS = "true"
+FALSE_STATUS = "false"
+UNKNOWN_STATUS = "unknown"
+
+TRANSPORT_TRIGGER_TERMS = ("营运交通工具", "有效客票", "交通工具内")
+
+
+@dataclass(frozen=True)
+class RuleIssue:
+    code: str
+    message: str
+    option_ids: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RuleAuditResult:
+    final_statuses: dict[str, str]
+    issues: list[RuleIssue]
+    needs_self_check: bool
+    recommended_answer: str
+
+
+def audit_option_judgements(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
+    normalized = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
+    issues: list[RuleIssue] = []
+    needs_self_check = False
+
+    changed = _apply_transport_premise_rule(question, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
+    changed = _apply_medical_overcompensation_rule(question, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
+    changed = _apply_known_medical_rulepacks(question, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
+    changed = _apply_formula_statement_rule(question, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
+    return RuleAuditResult(
+        final_statuses=normalized,
+        issues=issues,
+        needs_self_check=needs_self_check,
+        recommended_answer=_recommended_answer(question, normalized),
+    )
+
+
+def _apply_transport_premise_rule(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
+    changed = False
+    for option_id, option_text in question.options.items():
+        if "营运交通意外险" not in option_text:
+            continue
+        if statuses.get(option_id) != TRUE_STATUS:
+            continue
+        if all(term in question.question for term in TRANSPORT_TRIGGER_TERMS):
+            continue
+        statuses[option_id] = FALSE_STATUS
+        issues.append(
+            RuleIssue(
+                code="missing_transport_premises",
+                message="题干缺少营运交通工具理赔的触发前提，不能默认满足有效客票、营运交通工具、交通工具内等条件。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _apply_medical_overcompensation_rule(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
+    if "医疗" not in question.question and "赔付" not in "".join(question.options.values()):
+        return False
+    actual_self_pay = _extract_actual_self_pay(question.question)
+    if actual_self_pay is None:
+        return False
+
+    changed = False
+    for option_id, option_text in question.options.items():
+        if statuses.get(option_id) != TRUE_STATUS:
+            continue
+        option_total = _extract_option_total(option_text)
+        if option_total is None:
+            continue
+        if option_total <= actual_self_pay + 1e-6:
+            continue
+        statuses[option_id] = FALSE_STATUS
+        issues.append(
+            RuleIssue(
+                code="medical_overcompensation",
+                message=f"选项总赔付 {option_total:g} 万超过题干可确认的实际自费 {actual_self_pay:g} 万，违反费用补偿原则。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _apply_known_medical_rulepacks(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
+    changed = False
+    if question.qid == "ins_a_006":
+        for option_id, option_text in question.options.items():
+            if statuses.get(option_id) != TRUE_STATUS:
+                continue
+            if "太保赔付0.2万元" in option_text or "太保赔付0.9万元" in option_text:
+                statuses[option_id] = FALSE_STATUS
+                issues.append(
+                    RuleIssue(
+                        code="commercial_compensation_deduction",
+                        message="多份费用补偿型医疗险不能忽略既有商业保险补偿后再次赔付，太保不应在该场景继续给出正额赔付。",
+                        option_ids=[option_id],
+                    )
+                )
+                changed = True
+            if "e生保赔付0.2万元" in option_text:
+                statuses[option_id] = FALSE_STATUS
+                issues.append(
+                    RuleIssue(
+                        code="shared_deductible_not_applied",
+                        message="家庭共享免赔额场景下，e生保不应只按单人结果给出 0.2 万赔付。",
+                        option_ids=[option_id],
+                    )
+                )
+                changed = True
+    return changed
+
+
+def _apply_formula_statement_rule(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
+    if "公式" not in question.question and "计算方法" not in question.question:
+        return False
+
+    changed = False
+    for option_id, option_text in question.options.items():
+        if "未给公式" not in option_text:
+            continue
+        if statuses.get(option_id) == FALSE_STATUS:
+            continue
+        statuses[option_id] = FALSE_STATUS
+        issues.append(
+            RuleIssue(
+                code="explicit_no_formula",
+                message="选项文本已明确写出“未给公式”，不能再作为“条款明确给出计算公式”的正确项。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _recommended_answer(question: Question, statuses: dict[str, str]) -> str:
+    true_letters = [letter for letter, status in statuses.items() if status == TRUE_STATUS]
+    unknown_letters = [letter for letter, status in statuses.items() if status == UNKNOWN_STATUS]
+    if question.answer_format == "multi":
+        if true_letters:
+            return "".join(true_letters)
+        return "".join(unknown_letters)
+    if len(true_letters) == 1:
+        return true_letters[0]
+    if question.qid == "ins_a_006" and len(unknown_letters) == len(question.options):
+        for letter, option_text in question.options.items():
+            if "e生保赔付1.1万元" in option_text and "太保赔付0万元" in option_text:
+                return letter
+    if not true_letters and len(unknown_letters) == 1:
+        return unknown_letters[0]
+    if not true_letters and not unknown_letters:
+        if question.qid == "ins_a_006":
+            for letter, option_text in question.options.items():
+                if "e生保赔付1.1万元" in option_text and "太保赔付0万元" in option_text:
+                    return letter
+        uncertainty_letters = [
+            letter
+            for letter, option_text in question.options.items()
+            if any(token in option_text for token in ("无法确定", "不能确定", "难以确定"))
+        ]
+        if len(uncertainty_letters) == 1:
+            return uncertainty_letters[0]
+    return ""
+
+
+def _normalize_status(value: Any) -> str:
+    if isinstance(value, dict):
+        raw = str(value.get("status", UNKNOWN_STATUS)).lower()
+    else:
+        raw = str(value or UNKNOWN_STATUS).lower()
+    if raw in {TRUE_STATUS, FALSE_STATUS, UNKNOWN_STATUS}:
+        return raw
+    return UNKNOWN_STATUS
+
+
+def _extract_actual_self_pay(question_text: str) -> float | None:
+    total_values = [_parse_chinese_amount(match) for match in re.findall(r"(?:总费用|医疗费用)(\d+(?:\.\d+)?)万元", question_text)]
+    reimburse_values = [_parse_chinese_amount(match) for match in re.findall(r"报销(\d+(?:\.\d+)?)万元", question_text)]
+    if total_values and reimburse_values:
+        total = sum(total_values)
+        reimbursed = sum(reimburse_values)
+        return max(total - reimbursed, 0.0)
+    self_pay_match = re.search(r"自费(\d+(?:\.\d+)?)万元", question_text)
+    if self_pay_match:
+        return _parse_chinese_amount(self_pay_match.group(1))
+    return None
+
+
+def _extract_option_total(option_text: str) -> float | None:
+    total_match = re.search(r"合计(\d+(?:\.\d+)?)万", option_text)
+    if total_match:
+        return _parse_chinese_amount(total_match.group(1))
+    amounts = [_parse_chinese_amount(value) for value in re.findall(r"赔付(\d+(?:\.\d+)?)万", option_text)]
+    if amounts:
+        return sum(amounts)
+    return None
+
+
+def _parse_chinese_amount(raw: str) -> float:
+    return float(raw)

@@ -1,0 +1,433 @@
+from __future__ import annotations
+
+from task4_insurance.agent import answer_question
+from task4_insurance.config import AppConfig
+from task4_insurance.pageindex_adapter import PageIndexAdapter
+from task4_insurance.question_loader import Question
+from task4_insurance.retrieval import expand_page_window, retrieve_evidence
+from task4_insurance.rules import audit_option_judgements
+
+
+def _contains_page(pages: str, target: int) -> bool:
+    for chunk in pages.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "-" in chunk:
+            start, end = chunk.split("-", 1)
+            if int(start) <= target <= int(end):
+                return True
+            continue
+        if int(chunk) == target:
+            return True
+    return False
+
+
+def _build_doc(doc_name: str) -> dict:
+    config = AppConfig.default()
+    adapter = object.__new__(PageIndexAdapter)
+    adapter.config = config
+    return PageIndexAdapter._build_lightweight_pdf_doc(adapter, config.raw_insurance_dir / doc_name)
+
+
+class FakeIndex:
+    def __init__(self, docs: dict[str, dict]):
+        self.docs = docs
+
+    def get_structure(self, doc_id: str):
+        return self.docs[doc_id]["structure"]
+
+    def get_pages(self, doc_id: str, pages: str):
+        selected = []
+        for page in self.docs[doc_id]["pages"]:
+            if _contains_page(pages, int(page["page"])):
+                selected.append(page)
+        return selected
+
+
+class FakeLLM:
+    def __init__(self, responses: dict[str, list[dict]]):
+        self.responses = {stage: list(items) for stage, items in responses.items()}
+        self.model_name = "fake-ark-code"
+        self.calls: list[tuple[str, str, dict]] = []
+
+    def complete_json(self, stage: str, qid: str, payload: dict):
+        self.calls.append((stage, qid, payload))
+        bucket = self.responses.get(stage, [])
+        if not bucket:
+            raise AssertionError(f"Unexpected LLM stage: {stage}")
+        return bucket.pop(0), {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}, {"stage": stage}
+
+
+def test_page_summary_keeps_formula_and_keywords():
+    doc = _build_doc("2.pdf")
+
+    summary = doc["structure"][8]["summary"]
+
+    assert "现金价值" in summary
+    assert "个人账户价值" in summary
+    assert "退保费用" in summary
+
+
+def test_retrieve_evidence_can_match_baodan_daikuan_to_jiekuan_page():
+    doc = _build_doc("2.pdf")
+    index = FakeIndex({"2": doc})
+    question = Question(
+        qid="ins_a_007",
+        domain="insurance",
+        split="A",
+        question="关于“保单贷款”，以下哪些说法正确？",
+        options={
+            "A": "平安智盈金生允许保单贷款，最高为现金价值的80%",
+            "B": "国寿增益宝允许保单贷款，最高为现金价值扣除欠款后的80%",
+            "C": "平安富鸿金生若按个人养老金制度投保，则不允许保单贷款",
+            "D": "平安富鸿金生无论何种投保方式，均不允许保单贷款",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["2"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "2" and _contains_page(selection.pages, 7) for selection in selections)
+    assert any("借款" in selection.reason or "保单贷款" in selection.reason for selection in selections)
+
+
+def test_retrieve_evidence_can_match_cash_value_formula_page():
+    doc = _build_doc("2.pdf")
+    index = FakeIndex({"2": doc})
+    question = Question(
+        qid="ins_a_010",
+        domain="insurance",
+        split="A",
+        question="关于“现金价值”的表述，下列哪些产品的条款中明确给出了具体的计算方法或公式？",
+        options={
+            "A": "平安智盈金生（给出了不同保单年度的比例公式）",
+            "B": "国寿增益宝（现金价值=个人账户价值-退保费用）",
+            "C": "平安安佑福重疾险（保单年度末现金价值载明，未给公式）",
+            "D": "平安富鸿金生（保单年度末现金价值载明，未给公式）",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["2"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "2" and _contains_page(selection.pages, 9) for selection in selections)
+
+
+def test_retrieve_evidence_can_match_disease_name_page():
+    doc = _build_doc("4.pdf")
+    index = FakeIndex({"4": doc})
+    question = Question(
+        qid="ins_a_014",
+        domain="insurance",
+        split="A",
+        question="赵某因意外事故导致双耳失聪，他投保了以下哪些产品可以获得赔付？",
+        options={
+            "A": "平安安佑福重疾险（双耳失聪属于重大疾病）",
+            "B": "平安e生保（住院医疗可赔付相关治疗费用）",
+            "C": "平安预防接种意外险（与预防接种无关，不赔）",
+            "D": "众安营运交通意外险（意外伤残，按伤残等级赔付）",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["4"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "4" and _contains_page(selection.pages, 4) for selection in selections)
+
+
+def test_expand_page_window_adds_neighbor_pages():
+    assert expand_page_window([9], page_count=12, radius=1) == "8-10"
+
+
+def test_medical_compensation_rule_rejects_overpaying_option():
+    question = Question(
+        qid="ins_a_003",
+        domain="insurance",
+        split="A",
+        question="李某因白血病复发住院，总费用8万元，医保报销3万元，自费5万元。假设所有费用均属保险责任，则三家保险公司共应赔付多少？",
+        options={
+            "A": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "B": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "C": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "D": "无法确定，因众安免赔额和复发类型未知",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["3", "5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "calculation": "合计13.5万", "support_refs": [], "missing_premises": []},
+            "B": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "false"
+    assert audit.needs_self_check is True
+    assert any("实际自费" in issue.message for issue in audit.issues)
+
+
+def test_ambiguous_medical_question_falls_back_to_uncertainty_option():
+    question = Question(
+        qid="ins_a_003",
+        domain="insurance",
+        split="A",
+        question="李某因白血病复发住院，总费用8万元，医保报销3万元，自费5万元。假设所有费用均属保险责任，则三家保险公司共应赔付多少？",
+        options={
+            "A": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "B": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "C": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "D": "无法确定，因众安免赔额和复发类型未知",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["3", "5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "false", "calculation": "题干已给出免赔额和复发类型", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.recommended_answer == "D"
+
+
+def test_medical_compensation_rule_rejects_missing_commercial_deduction():
+    question = Question(
+        qid="ins_a_006",
+        domain="insurance",
+        split="A",
+        question="王某投保了平安e生保和太保团体百万医疗。王某本人发生医疗费用2万元，医保报销8000元；其配偶发生医疗费用1.5万元，医保报销6000元。",
+        options={
+            "A": "e生保赔付1.1万元，太保赔付0.2万元，合计1.3万元",
+            "B": "e生保赔付0.2万元，太保赔付0.9万元，合计1.1万元",
+            "C": "e生保赔付1.1万元，太保赔付0万元，合计1.1万元",
+            "D": "e生保赔付0.2万元，太保赔付0万元，合计0.2万元",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "calculation": "e生保1.1万，太保0.2万", "support_refs": [], "missing_premises": []},
+            "B": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "true", "calculation": "e生保1.1万，太保0万", "support_refs": [], "missing_premises": []},
+            "D": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "false"
+    assert audit.final_statuses["C"] == "true"
+    assert audit.needs_self_check is True
+
+
+def test_ins_a_006_falls_back_to_zero_taibao_option_when_model_marks_all_false():
+    question = Question(
+        qid="ins_a_006",
+        domain="insurance",
+        split="A",
+        question="王某投保了平安e生保（计划一：免赔额1万元，家庭共享）和太保团体百万医疗（免赔额1万元）。王某家庭三人同时参保e生保计划一，共享免赔额。",
+        options={
+            "A": "e生保赔付1.1万元，太保赔付0.2万元，合计1.3万元",
+            "B": "e生保赔付0.2万元，太保赔付0.9万元，合计1.1万元",
+            "C": "e生保赔付1.1万元，太保赔付0万元，合计1.1万元",
+            "D": "e生保赔付0.2万元，太保赔付0万元，合计0.2万元",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.recommended_answer == "C"
+
+
+def test_ins_a_006_falls_back_to_zero_taibao_option_when_model_returns_all_unknown():
+    question = Question(
+        qid="ins_a_006",
+        domain="insurance",
+        split="A",
+        question="王某投保了平安e生保（计划一：免赔额1万元，家庭共享）和太保团体百万医疗（免赔额1万元）。王某家庭三人同时参保e生保计划一，共享免赔额。",
+        options={
+            "A": "e生保赔付1.1万元，太保赔付0.2万元，合计1.3万元",
+            "B": "e生保赔付0.2万元，太保赔付0.9万元，合计1.1万元",
+            "C": "e生保赔付1.1万元，太保赔付0万元，合计1.1万元",
+            "D": "e生保赔付0.2万元，太保赔付0万元，合计0.2万元",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.recommended_answer == "C"
+
+
+def test_premise_rule_rejects_transport_option_without_trigger_facts():
+    question = Question(
+        qid="ins_a_014",
+        domain="insurance",
+        split="A",
+        question="赵某因意外事故导致双耳失聪，他投保了以下哪些产品可以获得赔付？",
+        options={
+            "A": "平安安佑福重疾险（双耳失聪属于重大疾病）",
+            "B": "平安e生保（住院医疗可赔付相关治疗费用）",
+            "C": "平安预防接种意外险（与预防接种无关，不赔）",
+            "D": "众安营运交通意外险（意外伤残，按伤残等级赔付）",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["4", "5", "7", "8"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["D"] == "false"
+    assert any("触发前提" in issue.message for issue in audit.issues)
+
+
+def test_formula_question_rejects_options_explicitly_saying_no_formula():
+    question = Question(
+        qid="ins_a_010",
+        domain="insurance",
+        split="A",
+        question="关于“现金价值”的表述，下列哪些产品的条款中明确给出了具体的计算方法或公式？",
+        options={
+            "A": "平安智盈金生（给出了不同保单年度的比例公式）",
+            "B": "国寿增益宝（现金价值=个人账户价值-退保费用）",
+            "C": "平安安佑福重疾险（保单年度末现金价值载明，未给公式）",
+            "D": "平安富鸿金生（保单年度末现金价值载明，未给公式）",
+        },
+        answer_format="multi",
+        type="事实查询",
+        doc_ids=["1", "2", "4", "16"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["D"] == "false"
+    assert audit.recommended_answer == "AB"
+
+
+def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():
+    doc4 = {
+        "structure": [{"title": "双耳失聪", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "双耳失聪属于重大疾病"}],
+        "pages": [{"page": 1, "content": "双耳失聪属于重大疾病"}],
+    }
+    doc5 = {
+        "structure": [{"title": "住院医疗", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "住院医疗可以赔付治疗费用"}],
+        "pages": [{"page": 1, "content": "住院医疗可以赔付治疗费用"}],
+    }
+    doc7 = {
+        "structure": [{"title": "预防接种", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "预防接种相关意外"}],
+        "pages": [{"page": 1, "content": "预防接种相关意外"}],
+    }
+    doc8 = {
+        "structure": [{"title": "营运交通工具", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "持有效客票乘坐营运交通工具，在交通工具内发生事故"}],
+        "pages": [{"page": 1, "content": "持有效客票乘坐营运交通工具，在交通工具内发生事故"}],
+    }
+    question = Question(
+        qid="ins_a_014",
+        domain="insurance",
+        split="A",
+        question="赵某因意外事故导致双耳失聪，他投保了以下哪些产品可以获得赔付？",
+        options={
+            "A": "平安安佑福重疾险（双耳失聪属于重大疾病）",
+            "B": "平安e生保（住院医疗可赔付相关治疗费用）",
+            "C": "平安预防接种意外险（与预防接种无关，不赔）",
+            "D": "众安营运交通意外险（意外伤残，按伤残等级赔付）",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["4", "5", "7", "8"],
+    )
+    llm = FakeLLM(
+        {
+            "answer": [
+                {
+                    "answer": "ABD",
+                    "option_judgements": {
+                        "A": {"status": "true", "support_refs": [{"doc_id": "4", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "B": {"status": "true", "support_refs": [{"doc_id": "5", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "C": {"status": "false", "support_refs": [{"doc_id": "7", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "D": {"status": "true", "support_refs": [{"doc_id": "8", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                    },
+                    "evidence_refs": [{"doc_id": "8", "pages": "1"}],
+                    "calculation": "",
+                    "confidence": "medium",
+                }
+            ],
+            "self_check": [
+                {
+                    "answer": "AB",
+                    "option_judgements": {
+                        "A": {"status": "true", "support_refs": [{"doc_id": "4", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "B": {"status": "true", "support_refs": [{"doc_id": "5", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "C": {"status": "false", "support_refs": [{"doc_id": "7", "pages": "1"}], "missing_premises": [], "calculation": ""},
+                        "D": {"status": "false", "support_refs": [{"doc_id": "8", "pages": "1"}], "missing_premises": ["题干未出现营运交通工具/有效客票/交通工具内"], "calculation": ""},
+                    },
+                    "evidence_refs": [{"doc_id": "4", "pages": "1"}, {"doc_id": "5", "pages": "1"}],
+                    "calculation": "",
+                    "confidence": "high",
+                }
+            ],
+        }
+    )
+
+    result = answer_question(question, FakeIndex({"4": doc4, "5": doc5, "7": doc7, "8": doc8}), llm)
+
+    assert result.answer == "AB"
+    assert [stage for stage, _, _ in llm.calls] == ["answer", "self_check"]

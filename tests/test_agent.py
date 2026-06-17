@@ -60,16 +60,6 @@ class FakeLLM:
 
     def complete_json(self, stage, qid, payload):
         self.calls.append((stage, qid, payload))
-        if stage == "select_pages":
-            return (
-                {
-                    "selections": [
-                        {"doc_id": "1", "pages": "1", "reason": "contains evidence"},
-                    ]
-                },
-                {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-                {"raw": json.dumps({"selections": []})},
-            )
         if stage == "answer":
             return (
                 {
@@ -103,9 +93,9 @@ def test_answer_question_uses_only_allowed_docs_and_records_evidence_and_usage()
 
     assert result.answer == "B"
     assert index.structure_calls == ["1"]
-    assert index.page_calls == [("1", "1")]
-    assert result.usage.total_tokens == 38
-    assert result.evidence["page_selections"] == [PageSelection("1", "1", "contains evidence")]
+    assert index.page_calls == [("1", "1-2")]
+    assert result.usage.total_tokens == 23
+    assert result.evidence["page_selections"] == [PageSelection("1", "1-2", "未命中强特征，回退到首页附近页码")]
     assert result.evidence["pages"][0]["content"] == "doc 1 evidence content"
 
 

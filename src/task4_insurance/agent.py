@@ -9,6 +9,8 @@ from openai import OpenAI
 
 from .config import AppConfig
 from .question_loader import Question
+from .retrieval import RetrievalSelection, retrieve_evidence
+from .rules import RuleAuditResult, audit_option_judgements
 
 
 LEGAL_ANSWER_RE = re.compile(r"[A-D]")
@@ -107,18 +109,13 @@ def normalize_answer(raw_answer: str, answer_format: str) -> str:
 def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> AnswerResult:
     guard = RetrievalGuard(set(question.doc_ids))
     allowed_doc_ids = guard.validate_doc_ids(question.doc_ids)
-    structures = {doc_id: index.get_structure(doc_id) for doc_id in allowed_doc_ids}
-
-    select_payload = {
-        "question": _question_payload(question),
-        "allowed_doc_ids": allowed_doc_ids,
-        "document_structures": structures,
-    }
-    page_selection_raw, usage_raw, raw_select = llm.complete_json("select_pages", question.qid, select_payload)
-    usage = TokenUsage.from_mapping(usage_raw)
-    model_calls = [_model_call("select_pages", getattr(llm, "model_name", ""), usage, raw_select)]
-
-    selections = _parse_page_selections(page_selection_raw, guard)
+    selections = [
+        PageSelection(doc_id=selection.doc_id, pages=selection.pages, reason=selection.reason)
+        for selection in retrieve_evidence(question, index)
+        if selection.doc_id in allowed_doc_ids and selection.pages
+    ]
+    usage = TokenUsage()
+    model_calls: list[dict[str, Any]] = []
     if not selections:
         selections = [PageSelection(doc_id, "1-2", "fallback: model returned no valid page selections") for doc_id in allowed_doc_ids]
 
@@ -144,9 +141,26 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
     answer_usage = TokenUsage.from_mapping(answer_usage_raw)
     usage += answer_usage
     model_calls.append(_model_call("answer", getattr(llm, "model_name", ""), answer_usage, raw_answer))
+    option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question)
+    audit = audit_option_judgements(question, option_judgements)
+
+    if audit.needs_self_check:
+        self_check_payload = {
+            **answer_payload,
+            "previous_answer": answer_raw,
+            "rule_issues": [issue.__dict__ for issue in audit.issues],
+        }
+        checked_raw, checked_usage_raw, raw_checked = llm.complete_json("self_check", question.qid, self_check_payload)
+        checked_usage = TokenUsage.from_mapping(checked_usage_raw)
+        usage += checked_usage
+        model_calls.append(_model_call("self_check", getattr(llm, "model_name", ""), checked_usage, raw_checked))
+        answer_raw = checked_raw
+        raw_answer = raw_checked
+        option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question)
+        audit = audit_option_judgements(question, option_judgements)
 
     try:
-        answer = normalize_answer(str(answer_raw.get("answer", "")), question.answer_format)
+        answer = _finalize_answer(question, answer_raw, audit)
     except ValueError:
         repair_payload = {**answer_payload, "invalid_response": answer_raw}
         repaired_raw, repair_usage_raw, raw_repair = llm.complete_json("repair_answer", question.qid, repair_payload)
@@ -155,23 +169,27 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         model_calls.append(_model_call("repair_answer", getattr(llm, "model_name", ""), repair_usage, raw_repair))
         answer_raw = repaired_raw
         raw_answer = raw_repair
-        answer = normalize_answer(str(repaired_raw.get("answer", "")), question.answer_format)
+        option_judgements = _normalize_option_judgements(repaired_raw.get("option_judgements", {}), question)
+        audit = audit_option_judgements(question, option_judgements)
+        answer = _finalize_answer(question, repaired_raw, audit)
 
     evidence = {
         "question": _question_payload(question),
         "page_selections": selections,
         "pages": pages,
-        "option_judgements": answer_raw.get("option_judgements", {}),
+        "option_judgements": option_judgements,
         "evidence_refs": answer_raw.get("evidence_refs", []),
         "calculation": answer_raw.get("calculation", ""),
         "confidence": answer_raw.get("confidence", ""),
+        "rule_issues": [issue.__dict__ for issue in audit.issues],
+        "final_statuses": audit.final_statuses,
     }
     return AnswerResult(
         qid=question.qid,
         answer=answer,
         usage=usage,
         evidence=evidence,
-        raw_response={"select_pages": page_selection_raw, "answer": answer_raw, "raw": raw_answer},
+        raw_response={"retrieval": [selection.__dict__ for selection in selections], "answer": answer_raw, "raw": raw_answer},
         model_calls=model_calls,
     )
 
@@ -257,20 +275,51 @@ def _should_retry_without_json_mode(exc: Exception) -> bool:
 
 
 def _system_prompt(stage: str) -> str:
-    if stage == "select_pages":
-        return (
-            "你是金融保险长文档问答检索规划器。只能使用 payload.allowed_doc_ids 中列出的文档。"
-            "根据题干、选项和 PageIndex structure，选择最少但足够的页码范围。"
-            "返回 JSON：{\"selections\":[{\"doc_id\":\"1\",\"pages\":\"5-7\",\"reason\":\"...\"}]}。"
-        )
     if stage == "repair_answer":
         return (
             "你是答案格式修复器。不要改变证据判断，只把答案修复为合法格式：mcq/tf 一个大写字母，multi 多个大写字母升序无分隔。"
             "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{},\"evidence_refs\":[],\"calculation\":\"\",\"confidence\":\"\"}。"
         )
+    if stage == "self_check":
+        return (
+            "你是保险问答自检器。必须重新检查题干事实、证据页和 rule_issues。"
+            "题干未出现的责任触发前提不得脑补；费用补偿型医疗险不得超额赔付。"
+            "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
+            "\"support_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"missing_premises\":[],\"calculation\":\"\"}},"
+            "\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
+        )
     return (
         "你是金融保险长文本问答 Agent。只能依据 payload.evidence_pages 的证据回答，不得使用题外文档或常识补全。"
-        "逐项判断 A/B/C/D，必要时展示简短计算。"
-        "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":\"...\"},\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],"
-        "\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
+        "必须逐项判断 A/B/C/D，并输出结构化 option_judgements。"
+        "其中每个选项都要给出 status=true|false|unknown、support_refs、missing_premises、calculation。"
+        "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
+        "\"support_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"missing_premises\":[],\"calculation\":\"\"}},"
+        "\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
     )
+
+
+def _normalize_option_judgements(raw: dict[str, Any], question: Question) -> dict[str, dict[str, Any]]:
+    normalized: dict[str, dict[str, Any]] = {}
+    for option_id in question.options:
+        value = raw.get(option_id, {})
+        if isinstance(value, dict):
+            normalized[option_id] = {
+                "status": str(value.get("status", "unknown")).lower(),
+                "support_refs": value.get("support_refs", []),
+                "missing_premises": value.get("missing_premises", []),
+                "calculation": str(value.get("calculation", "")),
+            }
+            continue
+        normalized[option_id] = {
+            "status": "unknown",
+            "support_refs": [],
+            "missing_premises": [],
+            "calculation": str(value or ""),
+        }
+    return normalized
+
+
+def _finalize_answer(question: Question, answer_raw: dict[str, Any], audit: RuleAuditResult) -> str:
+    if audit.recommended_answer:
+        return normalize_answer(audit.recommended_answer, question.answer_format)
+    return normalize_answer(str(answer_raw.get("answer", "")), question.answer_format)
