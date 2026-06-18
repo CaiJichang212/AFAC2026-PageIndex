@@ -62,6 +62,9 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
     changed = _apply_formula_statement_rule(question, normalized, issues)
     needs_self_check = needs_self_check or changed
 
+    changed = _apply_payable_question_negative_option_rule(question, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
     changed = _apply_negative_coverage_consistency_rule(question, option_judgements, normalized, issues)
     needs_self_check = needs_self_check or changed
 
@@ -215,6 +218,35 @@ def _apply_negative_coverage_consistency_rule(
         )
         changed = True
     return changed
+
+
+def _apply_payable_question_negative_option_rule(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
+    if not _is_payable_product_question(question.question):
+        return False
+    changed = False
+    for option_id, option_text in question.options.items():
+        if statuses.get(option_id) == FALSE_STATUS:
+            continue
+        if not _option_says_not_payable(option_text):
+            continue
+        statuses[option_id] = FALSE_STATUS
+        issues.append(
+            RuleIssue(
+                code="payable_question_negative_option",
+                message="题干询问哪些产品可以赔付，选项文本已明确说明该产品不赔或无对应责任，因此不能把该负向描述作为可赔产品选入。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _is_payable_product_question(question_text: str) -> bool:
+    return any(token in question_text for token in ("哪些产品可以赔付", "可以获得赔付", "会导致相应产品的赔付", "哪些产品可赔", "可以赔付"))
+
+
+def _option_says_not_payable(option_text: str) -> bool:
+    return any(token in option_text for token in ("不赔", "不赔付", "不承担", "无医疗费用责任", "无对应责任"))
 
 
 def _negative_coverage_explanation_supports_true(explanation: str) -> bool:

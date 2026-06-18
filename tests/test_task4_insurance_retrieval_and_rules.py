@@ -575,6 +575,34 @@ def test_leukemia_recurrence_hospitalization_scenario_is_payable_when_model_mark
     assert audit.recommended_answer == "B"
 
 
+def test_payable_product_question_rejects_options_that_explicitly_say_not_payable():
+    question = Question(
+        qid="ins_a_011",
+        domain="insurance",
+        split="A",
+        question="李某同时投保了众安白血病医疗险、平安e生保、太保团体百万医疗、众安营运交通意外险。某日李某因车祸导致骨折住院，总费用5万元，医保报销2万元。以下哪些产品可以赔付？",
+        options={
+            "A": "众安白血病医疗险（仅保障白血病复发，不赔骨折）",
+            "B": "平安e生保（一般医疗保险金可赔付）",
+        },
+        answer_format="multi",
+        type="推理判断",
+        doc_ids=["3", "5"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [{"doc_id": "3", "pages": "2"}], "missing_premises": [], "calculation": "选项描述不赔骨折属实"},
+            "B": {"status": "true", "support_refs": [{"doc_id": "5", "pages": "3-4"}], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "false"
+    assert audit.final_statuses["B"] == "true"
+    assert audit.recommended_answer == "B"
+
+
 def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():
     doc4 = {
         "structure": [{"title": "双耳失聪", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "双耳失聪属于重大疾病"}],
