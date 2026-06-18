@@ -46,6 +46,9 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
     changed = _apply_formula_statement_rule(question, normalized, issues)
     needs_self_check = needs_self_check or changed
 
+    changed = _apply_negative_coverage_consistency_rule(question, option_judgements, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
     return RuleAuditResult(
         final_statuses=normalized,
         issues=issues,
@@ -162,6 +165,52 @@ def _apply_formula_statement_rule(question: Question, statuses: dict[str, str], 
         )
         changed = True
     return changed
+
+
+def _apply_negative_coverage_consistency_rule(
+    question: Question,
+    option_judgements: dict[str, Any],
+    statuses: dict[str, str],
+    issues: list[RuleIssue],
+) -> bool:
+    changed = False
+    for option_id, option_text in question.options.items():
+        if not any(token in option_text for token in ("不涵盖", "不包含", "未涵盖", "不涉及")):
+            continue
+        if statuses.get(option_id) == TRUE_STATUS:
+            continue
+        judgement = option_judgements.get(option_id, {})
+        if not isinstance(judgement, dict):
+            continue
+        explanation = _judgement_text(judgement)
+        if not explanation:
+            continue
+        if not any(token in explanation for token in ("未提及", "未见", "不涵盖", "不包含", "未涵盖", "不涉及", "仅包含", "仅展示")):
+            continue
+        statuses[option_id] = TRUE_STATUS
+        issues.append(
+            RuleIssue(
+                code="negative_coverage_consistency",
+                message="选项是否定保障范围表述，模型解释也说明条款未涵盖该责任，因此该选项应判为符合。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _judgement_text(judgement: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for key in ("calculation", "reason", "analysis"):
+        value = judgement.get(key)
+        if value:
+            parts.append(str(value))
+    missing = judgement.get("missing_premises", [])
+    if isinstance(missing, list):
+        parts.extend(str(value) for value in missing)
+    elif missing:
+        parts.append(str(missing))
+    return " ".join(parts)
 
 
 def _recommended_answer(question: Question, statuses: dict[str, str], issues: list[RuleIssue] | None = None) -> str:
