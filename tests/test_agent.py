@@ -211,3 +211,25 @@ def test_normalize_option_judgements_accepts_boolean_statuses():
 
     assert normalized["A"]["status"] == "true"
     assert normalized["B"]["status"] == "false"
+
+
+def test_normalize_option_judgements_uses_answer_letters_when_structured_judgements_missing():
+    question = Question(
+        qid="ins_a_003",
+        domain="insurance",
+        split="A",
+        question="mock",
+        options={"A": "one", "B": "two", "C": "three", "D": "four"},
+        answer_format="mcq",
+        type="mock",
+        doc_ids=["1"],
+    )
+
+    from task4_insurance.agent import _normalize_option_judgements
+
+    normalized = _normalize_option_judgements({}, question, fallback_answer="ABC")
+
+    assert normalized["A"]["status"] == "true"
+    assert normalized["B"]["status"] == "true"
+    assert normalized["C"]["status"] == "true"
+    assert normalized["D"]["status"] == "unknown"

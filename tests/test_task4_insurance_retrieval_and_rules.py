@@ -320,6 +320,39 @@ def test_ambiguous_medical_question_falls_back_to_uncertainty_option():
     assert audit.recommended_answer == "D"
 
 
+def test_medical_overpay_conflict_recommends_uncertainty_option_when_only_uncertainty_remains():
+    question = Question(
+        qid="ins_a_003",
+        domain="insurance",
+        split="A",
+        question="李某因白血病复发住院，总费用8万元，医保报销3万元，自费5万元。假设所有费用均属保险责任，则三家保险公司共应赔付多少？",
+        options={
+            "A": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "B": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "C": "众安：赔付5万；平安e生保：4.5万；太保：4万；合计13.5万",
+            "D": "无法确定，因众安免赔额和复发类型未知",
+        },
+        answer_format="mcq",
+        type="推理判断",
+        doc_ids=["3", "5", "6"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "unknown", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "false"
+    assert audit.final_statuses["B"] == "false"
+    assert audit.final_statuses["C"] == "false"
+    assert audit.recommended_answer == "D"
+
+
 def test_medical_compensation_rule_rejects_missing_commercial_deduction():
     question = Question(
         qid="ins_a_006",

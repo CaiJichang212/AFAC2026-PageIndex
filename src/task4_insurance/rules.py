@@ -340,6 +340,14 @@ def _recommended_answer(question: Question, statuses: dict[str, str], issues: li
             for letter, option_text in question.options.items():
                 if "e生保赔付1.1万元" in option_text and "太保赔付0万元" in option_text:
                     return letter
+    if issues and not true_letters:
+        uncertainty_letters = [
+            letter
+            for letter, option_text in question.options.items()
+            if statuses.get(letter) != FALSE_STATUS and any(token in option_text for token in ("无法确定", "不能确定", "难以确定"))
+        ]
+        if len(uncertainty_letters) == 1:
+            return uncertainty_letters[0]
     if not true_letters and all(status == FALSE_STATUS for status in statuses.values()):
         uncertainty_letters = [
             letter

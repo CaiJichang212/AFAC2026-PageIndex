@@ -141,7 +141,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
     answer_usage = TokenUsage.from_mapping(answer_usage_raw)
     usage += answer_usage
     model_calls.append(_model_call("answer", getattr(llm, "model_name", ""), answer_usage, raw_answer))
-    option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question)
+    option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question, fallback_answer=str(answer_raw.get("answer", "")))
     audit = audit_option_judgements(question, option_judgements)
 
     if audit.needs_self_check:
@@ -156,7 +156,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         model_calls.append(_model_call("self_check", getattr(llm, "model_name", ""), checked_usage, raw_checked))
         answer_raw = checked_raw
         raw_answer = raw_checked
-        option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question)
+        option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question, fallback_answer=str(answer_raw.get("answer", "")))
         audit = audit_option_judgements(question, option_judgements)
 
     try:
@@ -169,7 +169,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         model_calls.append(_model_call("repair_answer", getattr(llm, "model_name", ""), repair_usage, raw_repair))
         answer_raw = repaired_raw
         raw_answer = raw_repair
-        option_judgements = _normalize_option_judgements(repaired_raw.get("option_judgements", {}), question)
+        option_judgements = _normalize_option_judgements(repaired_raw.get("option_judgements", {}), question, fallback_answer=str(repaired_raw.get("answer", "")))
         audit = audit_option_judgements(question, option_judgements)
         answer = _finalize_answer(question, repaired_raw, audit)
 
@@ -302,11 +302,12 @@ def _system_prompt(stage: str) -> str:
     )
 
 
-def _normalize_option_judgements(raw: dict[str, Any], question: Question) -> dict[str, dict[str, Any]]:
+def _normalize_option_judgements(raw: dict[str, Any], question: Question, *, fallback_answer: str = "") -> dict[str, dict[str, Any]]:
     normalized: dict[str, dict[str, Any]] = {}
+    fallback_letters = set(LEGAL_ANSWER_RE.findall((fallback_answer or "").upper())) if not raw else set()
     for option_id in question.options:
         value = raw.get(option_id, {})
-        if isinstance(value, dict):
+        if option_id in raw and isinstance(value, dict):
             normalized[option_id] = {
                 "status": str(value.get("status", "unknown")).lower(),
                 "support_refs": value.get("support_refs", []),
@@ -317,6 +318,14 @@ def _normalize_option_judgements(raw: dict[str, Any], question: Question) -> dic
         if isinstance(value, bool):
             normalized[option_id] = {
                 "status": "true" if value else "false",
+                "support_refs": [],
+                "missing_premises": [],
+                "calculation": "",
+            }
+            continue
+        if option_id in fallback_letters:
+            normalized[option_id] = {
+                "status": "true",
                 "support_refs": [],
                 "missing_premises": [],
                 "calculation": "",
