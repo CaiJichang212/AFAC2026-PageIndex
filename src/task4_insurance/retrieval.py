@@ -128,58 +128,149 @@ class StructureIndex(Protocol):
     def get_structure(self, doc_id: str):
         ...
 
+    def get_pages(self, doc_id: str, pages: str) -> list[dict]:
+        ...
 
-def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limit: int = 2) -> list[RetrievalSelection]:
+
+def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limit: int = 4) -> list[RetrievalSelection]:
     term_groups = build_term_groups(question)
     focus_terms = build_focus_terms(question)
+    query_plan = build_query_plan(question)
     selections: list[RetrievalSelection] = []
     for doc_id in question.doc_ids:
         structure = index.get_structure(doc_id) or []
         if not isinstance(structure, list):
             continue
 
-        page_count = max((int(node.get("end_index") or node.get("start_index") or 0) for node in structure), default=0)
-        scored_nodes: list[tuple[int, int, list[str]]] = []
-        priority_pages: dict[int, list[str]] = {}
-        for node in structure:
-            text = f"{node.get('title', '')}\n{node.get('summary', '')}"
-            score, matched_terms = _score_node(text, term_groups)
-            if score <= 0:
-                score = 0
-            start_page = int(node.get("start_index") or 0)
-            for focus_term in focus_terms:
-                if focus_term in text and start_page > 0:
-                    priority_pages.setdefault(start_page, [])
-                    if focus_term not in priority_pages[start_page]:
-                        priority_pages[start_page].append(focus_term)
-                    score += max(8, len(focus_term) * 2)
-                    if focus_term not in matched_terms:
-                        matched_terms.append(focus_term)
-            if score > 0 and start_page > 0:
-                scored_nodes.append((score, start_page, matched_terms))
-
-        scored_nodes.sort(key=lambda item: (-item[0], item[1]))
-        top_nodes = scored_nodes[:per_doc_limit]
-        pages = sorted({page for _, start_page, _ in top_nodes for page in [start_page] if page > 0} | set(priority_pages))
-        if not pages and page_count:
-            pages = [1]
-
-        if not pages:
+        page_count = _page_count_from_structure(structure)
+        tree_scores = _score_tree_pages(structure, term_groups, focus_terms, query_plan)
+        page_records = _page_records(doc_id, structure, index)
+        bm25_index = BM25PageIndex(page_records)
+        query_terms = _combined_query_terms(query_plan)
+        bm25_scores = bm25_index.search(query_terms, top_k=max(per_doc_limit * 3, 8))
+        merged = _merge_scores(doc_id, tree_scores, bm25_scores)
+        if not merged and page_count:
+            merged = [ScoredPage(doc_id=doc_id, page=1, tree_score=0.0, bm25_score=0.0, rule_boost=0.0, matched_terms=())]
+        if not merged:
             continue
 
-        matched_terms = []
-        for _, _, terms in top_nodes:
-            for term in terms:
-                if term not in matched_terms:
-                    matched_terms.append(term)
-        for terms in priority_pages.values():
-            for term in terms:
-                if term not in matched_terms:
-                    matched_terms.append(term)
-        expanded_pages = expand_page_window(pages, page_count=page_count, radius=1)
-        reason = "命中术语：" + "、".join(matched_terms[:6]) if matched_terms else "未命中强特征，回退到首页附近页码"
+        top_pages = [item.page for item in sorted(merged, key=lambda item: (-item.final_score, item.page))[:per_doc_limit]]
+        expanded_pages = expand_page_window(top_pages, page_count=page_count, radius=1)
+        matched_terms = _matched_terms_for_reason(merged)
+        reason = "混合检索命中：" + "、".join(matched_terms[:8]) if matched_terms else "混合检索未命中强特征，回退到首页附近页码"
         selections.append(RetrievalSelection(doc_id=doc_id, pages=expanded_pages, reason=reason))
     return selections
+
+
+def _page_count_from_structure(structure: list[dict]) -> int:
+    return max((int(node.get("end_index") or node.get("start_index") or 0) for node in structure), default=0)
+
+
+def _all_pages_range(page_count: int) -> str:
+    return f"1-{page_count}" if page_count > 1 else "1"
+
+
+def _page_records(doc_id: str, structure: list[dict], index: StructureIndex) -> list[PageRecord]:
+    page_count = _page_count_from_structure(structure)
+    if page_count <= 0:
+        return []
+    structure_by_page: dict[int, list[str]] = {}
+    for node in structure:
+        page = int(node.get("start_index") or 0)
+        if page <= 0:
+            continue
+        structure_by_page.setdefault(page, []).append(f"{node.get('title', '')} {node.get('summary', '')}")
+    records: list[PageRecord] = []
+    for page in index.get_pages(doc_id, _all_pages_range(page_count)):
+        page_num = int(page.get("page") or 0)
+        if page_num <= 0:
+            continue
+        records.append(
+            PageRecord(
+                doc_id=doc_id,
+                page=page_num,
+                text=str(page.get("content", "")),
+                structure_text=" ".join(structure_by_page.get(page_num, [])),
+            )
+        )
+    return records
+
+
+def _score_tree_pages(
+    structure: list[dict],
+    term_groups: list[tuple[str, ...]],
+    focus_terms: list[str],
+    query_plan: QueryPlan,
+) -> dict[int, ScoredPage]:
+    scored: dict[int, ScoredPage] = {}
+    for node in structure:
+        text = f"{node.get('title', '')}\n{node.get('summary', '')}"
+        start_page = int(node.get("start_index") or 0)
+        if start_page <= 0:
+            continue
+        score, matched_terms = _score_node(text, term_groups)
+        for focus_term in focus_terms:
+            if focus_term in text:
+                score += max(8, len(focus_term) * 2)
+                if focus_term not in matched_terms:
+                    matched_terms.append(focus_term)
+        for risk_term in query_plan.risk_terms:
+            if risk_term in text:
+                score += 8
+                if risk_term not in matched_terms:
+                    matched_terms.append(risk_term)
+        if score <= 0:
+            continue
+        scored[start_page] = ScoredPage(
+            doc_id="",
+            page=start_page,
+            tree_score=float(score),
+            bm25_score=0.0,
+            rule_boost=_rule_boost(text, query_plan.risk_terms),
+            matched_terms=tuple(matched_terms),
+        )
+    return scored
+
+
+def _combined_query_terms(query_plan: QueryPlan) -> tuple[str, ...]:
+    terms = [*query_plan.global_terms, *query_plan.risk_terms]
+    for option_query in query_plan.option_queries.values():
+        terms.extend(option_query.terms)
+    return tuple(_dedupe_terms(list(terms)))
+
+
+def _merge_scores(doc_id: str, tree_scores: dict[int, ScoredPage], bm25_scores: list[ScoredPage]) -> list[ScoredPage]:
+    by_page: dict[int, ScoredPage] = {}
+    for page, scored in tree_scores.items():
+        by_page[page] = ScoredPage(
+            doc_id=doc_id,
+            page=page,
+            tree_score=scored.tree_score,
+            bm25_score=0.0,
+            rule_boost=scored.rule_boost,
+            matched_terms=scored.matched_terms,
+        )
+    for scored in bm25_scores:
+        existing = by_page.get(scored.page)
+        if existing is None:
+            by_page[scored.page] = scored
+            continue
+        by_page[scored.page] = ScoredPage(
+            doc_id=doc_id,
+            page=scored.page,
+            tree_score=existing.tree_score,
+            bm25_score=scored.bm25_score,
+            rule_boost=max(existing.rule_boost, scored.rule_boost),
+            matched_terms=tuple(_dedupe_terms([*existing.matched_terms, *scored.matched_terms])),
+        )
+    return list(by_page.values())
+
+
+def _matched_terms_for_reason(scored_pages: list[ScoredPage]) -> list[str]:
+    terms: list[str] = []
+    for scored in sorted(scored_pages, key=lambda item: (-item.final_score, item.page)):
+        terms.extend(scored.matched_terms)
+    return _dedupe_terms(terms)
 
 
 def expand_page_window(pages: list[int], *, page_count: int, radius: int = 1) -> str:
@@ -381,7 +472,7 @@ def _rule_boost(text: str, terms: list[str] | tuple[str, ...]) -> float:
     boost = 0.0
     for term in terms:
         if term and term in text:
-            boost += max(1.0, min(len(term), 8) / 2)
+            boost += max(4.0, min(len(term), 8) * 8.0)
     for term in RISK_TERMS:
         if term in text and term in terms:
             boost += 4.0

@@ -142,6 +142,63 @@ def test_retrieve_evidence_can_match_disease_name_page():
     assert any(selection.doc_id == "4" and _contains_page(selection.pages, 4) for selection in selections)
 
 
+def test_retrieve_evidence_recovers_doc1_exemption_page_for_ins_a_005():
+    doc = _build_doc("1.pdf")
+    index = FakeIndex({"1": doc})
+    question = Question(
+        qid="ins_a_005",
+        domain="insurance",
+        split="A",
+        question="下列哪些情形属于相应保险产品的免责范围？",
+        options={"A": "平安智盈金生：被保险人因酒后驾驶导致失能失智护理状态"},
+        answer_format="multi",
+        type="逻辑推理",
+        doc_ids=["1"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "1" and _contains_page(selection.pages, 6) for selection in selections)
+
+
+def test_retrieve_evidence_recovers_doc2_grace_period_page_for_ins_a_012():
+    doc = _build_doc("2.pdf")
+    index = FakeIndex({"2": doc})
+    question = Question(
+        qid="ins_a_012",
+        domain="insurance",
+        split="A",
+        question="关于“宽限期”后合同效力中止的处理，下列哪些产品的条款中明确：效力中止期间发生保险事故，保险人不承担保险责任？",
+        options={"A": "国寿增益宝"},
+        answer_format="multi",
+        type="事实查询",
+        doc_ids=["2"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "2" and _contains_page(selection.pages, 6) for selection in selections)
+
+
+def test_retrieve_evidence_recovers_doc16_hesitation_page_for_ins_a_019():
+    doc = _build_doc("16.pdf")
+    index = FakeIndex({"16": doc})
+    question = Question(
+        qid="ins_a_019",
+        domain="insurance",
+        split="A",
+        question="假设四款产品的投保人均在犹豫期内解除合同，则以下哪些产品会退还全部已交保险费？",
+        options={"D": "平安富鸿金生"},
+        answer_format="multi",
+        type="事实查询",
+        doc_ids=["16"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(selection.doc_id == "16" and _contains_page(selection.pages, 4) for selection in selections)
+
+
 def test_expand_page_window_adds_neighbor_pages():
     assert expand_page_window([9], page_count=12, radius=1) == "8-10"
 
