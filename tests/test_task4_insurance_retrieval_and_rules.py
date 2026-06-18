@@ -363,21 +363,16 @@ def test_ins_a_006_falls_back_to_zero_taibao_option_when_model_marks_all_false()
     assert audit.recommended_answer == "C"
 
 
-def test_ins_a_006_falls_back_to_zero_taibao_option_when_model_returns_all_unknown():
+def test_multi_unknown_statuses_do_not_become_recommended_answer():
     question = Question(
-        qid="ins_a_006",
+        qid="ins_a_012",
         domain="insurance",
         split="A",
-        question="王某投保了平安e生保（计划一：免赔额1万元，家庭共享）和太保团体百万医疗（免赔额1万元）。王某家庭三人同时参保e生保计划一，共享免赔额。",
-        options={
-            "A": "e生保赔付1.1万元，太保赔付0.2万元，合计1.3万元",
-            "B": "e生保赔付0.2万元，太保赔付0.9万元，合计1.1万元",
-            "C": "e生保赔付1.1万元，太保赔付0万元，合计1.1万元",
-            "D": "e生保赔付0.2万元，太保赔付0万元，合计0.2万元",
-        },
-        answer_format="mcq",
-        type="推理判断",
-        doc_ids=["5", "6"],
+        question="关于“宽限期”后合同效力中止的处理，下列哪些产品的条款中明确：效力中止期间发生保险事故，保险人不承担保险责任？",
+        options={"A": "国寿增益宝", "B": "太保团体百万医疗", "C": "平安家财险", "D": "平安食品安全责任险"},
+        answer_format="multi",
+        type="事实查询",
+        doc_ids=["2", "6", "11", "14"],
     )
 
     audit = audit_option_judgements(
@@ -390,7 +385,8 @@ def test_ins_a_006_falls_back_to_zero_taibao_option_when_model_returns_all_unkno
         },
     )
 
-    assert audit.recommended_answer == "C"
+    assert audit.recommended_answer == ""
+    assert audit.needs_self_check is False
 
 
 def test_premise_rule_rejects_transport_option_without_trigger_facts():
@@ -424,6 +420,27 @@ def test_premise_rule_rejects_transport_option_without_trigger_facts():
     assert any("触发前提" in issue.message for issue in audit.issues)
 
 
+def test_transport_rule_allows_explicit_bus_accident_facts():
+    question = Question(
+        qid="ins_a_017",
+        domain="insurance",
+        split="A",
+        question="某被保险人同时拥有国寿增益宝、众安白血病医疗险、众安营运交通意外险、平安家财险。以下哪些事故会导致相应产品的赔付？",
+        options={"C": "众安营运交通意外险：乘坐公交车发生车祸导致伤残"},
+        answer_format="multi",
+        type="逻辑推理",
+        doc_ids=["8"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {"C": {"status": "true", "support_refs": [{"doc_id": "8", "pages": "2-3"}], "missing_premises": [], "calculation": ""}},
+    )
+
+    assert audit.final_statuses["C"] == "true"
+    assert audit.issues == []
+
+
 def test_formula_question_rejects_options_explicitly_saying_no_formula():
     question = Question(
         qid="ins_a_010",
@@ -452,7 +469,7 @@ def test_formula_question_rejects_options_explicitly_saying_no_formula():
     )
 
     assert audit.final_statuses["D"] == "false"
-    assert audit.recommended_answer == "AB"
+    assert audit.recommended_answer == ""
 
 
 def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():

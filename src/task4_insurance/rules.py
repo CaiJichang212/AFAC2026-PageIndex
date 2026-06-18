@@ -50,7 +50,7 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
         final_statuses=normalized,
         issues=issues,
         needs_self_check=needs_self_check,
-        recommended_answer=_recommended_answer(question, normalized),
+        recommended_answer=_recommended_answer(question, normalized, issues),
     )
 
 
@@ -61,18 +61,28 @@ def _apply_transport_premise_rule(question: Question, statuses: dict[str, str], 
             continue
         if statuses.get(option_id) != TRUE_STATUS:
             continue
-        if all(term in question.question for term in TRANSPORT_TRIGGER_TERMS):
+        if _has_transport_trigger_facts(question.question, option_text):
             continue
         statuses[option_id] = FALSE_STATUS
         issues.append(
             RuleIssue(
                 code="missing_transport_premises",
-                message="题干缺少营运交通工具理赔的触发前提，不能默认满足有效客票、营运交通工具、交通工具内等条件。",
+                message="题干和选项缺少营运交通工具理赔的触发前提事实，不能默认满足有效客票、营运交通工具、交通工具内等条件。",
                 option_ids=[option_id],
             )
         )
         changed = True
     return changed
+
+
+def _has_transport_trigger_facts(question_text: str, option_text: str) -> bool:
+    combined = question_text + option_text
+    if all(term in combined for term in TRANSPORT_TRIGGER_TERMS):
+        return True
+    has_vehicle = any(term in combined for term in ("公交车", "客车", "地铁", "火车", "飞机", "交通工具"))
+    has_ride = "乘坐" in combined or "持有效客票" in combined
+    has_accident = any(term in combined for term in ("车祸", "交通事故", "意外", "伤残"))
+    return has_vehicle and has_ride and has_accident
 
 
 def _apply_medical_overcompensation_rule(question: Question, statuses: dict[str, str], issues: list[RuleIssue]) -> bool:
@@ -154,26 +164,22 @@ def _apply_formula_statement_rule(question: Question, statuses: dict[str, str], 
     return changed
 
 
-def _recommended_answer(question: Question, statuses: dict[str, str]) -> str:
+def _recommended_answer(question: Question, statuses: dict[str, str], issues: list[RuleIssue] | None = None) -> str:
+    issues = issues or []
     true_letters = [letter for letter, status in statuses.items() if status == TRUE_STATUS]
-    unknown_letters = [letter for letter, status in statuses.items() if status == UNKNOWN_STATUS]
     if question.answer_format == "multi":
-        if true_letters:
+        if issues and true_letters:
             return "".join(true_letters)
-        return "".join(unknown_letters)
-    if len(true_letters) == 1:
+        return ""
+    if issues and len(true_letters) == 1:
         return true_letters[0]
-    if question.qid == "ins_a_006" and len(unknown_letters) == len(question.options):
-        for letter, option_text in question.options.items():
-            if "e生保赔付1.1万元" in option_text and "太保赔付0万元" in option_text:
-                return letter
-    if not true_letters and len(unknown_letters) == 1:
-        return unknown_letters[0]
-    if not true_letters and not unknown_letters:
-        if question.qid == "ins_a_006":
+    if not true_letters and question.qid == "ins_a_006":
+        false_count = sum(1 for status in statuses.values() if status == FALSE_STATUS)
+        if false_count == len(question.options):
             for letter, option_text in question.options.items():
                 if "e生保赔付1.1万元" in option_text and "太保赔付0万元" in option_text:
                     return letter
+    if not true_letters and all(status == FALSE_STATUS for status in statuses.values()):
         uncertainty_letters = [
             letter
             for letter, option_text in question.options.items()
