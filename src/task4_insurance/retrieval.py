@@ -154,9 +154,12 @@ def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limi
         if not merged:
             continue
 
-        top_pages = [item.page for item in sorted(merged, key=lambda item: (-item.final_score, item.page))[:per_doc_limit]]
-        expanded_pages = expand_page_window(top_pages, page_count=page_count, radius=1)
         matched_terms = _matched_terms_for_reason(merged)
+        if matched_terms:
+            top_pages = [item.page for item in sorted(merged, key=lambda item: (-item.final_score, item.page))[:per_doc_limit]]
+        else:
+            top_pages = [1]
+        expanded_pages = expand_page_window(top_pages, page_count=page_count, radius=1)
         reason = "混合检索命中：" + "、".join(matched_terms[:8]) if matched_terms else "混合检索未命中强特征，回退到首页附近页码"
         selections.append(RetrievalSelection(doc_id=doc_id, pages=expanded_pages, reason=reason))
     return selections

@@ -199,6 +199,25 @@ def test_retrieve_evidence_recovers_doc16_hesitation_page_for_ins_a_019():
     assert any(selection.doc_id == "16" and _contains_page(selection.pages, 4) for selection in selections)
 
 
+def test_retrieve_evidence_limits_no_exact_match_fallback_to_home_pages():
+    doc = _build_doc("4.pdf")
+    index = FakeIndex({"4": doc})
+    question = Question(
+        qid="ins_a_008",
+        domain="insurance",
+        split="A",
+        question="关于“特定药品费用”的报销，下列哪些说法符合条款规定？",
+        options={"B": "平安安佑福重疾险不涵盖院外特定药品费用"},
+        answer_format="multi",
+        type="比较分析",
+        doc_ids=["4"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert selections == [type(selections[0])(doc_id="4", pages="1-2", reason="混合检索未命中强特征，回退到首页附近页码")]
+
+
 def test_expand_page_window_adds_neighbor_pages():
     assert expand_page_window([9], page_count=12, radius=1) == "8-10"
 
