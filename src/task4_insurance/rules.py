@@ -12,6 +12,22 @@ FALSE_STATUS = "false"
 UNKNOWN_STATUS = "unknown"
 
 TRANSPORT_TRIGGER_TERMS = ("营运交通工具", "有效客票", "交通工具内")
+PRODUCT_DOC_HINTS = (
+    ("平安智盈金生", "1"),
+    ("国寿增益宝", "2"),
+    ("众安白血病", "3"),
+    ("白血病医疗险", "3"),
+    ("平安安佑福", "4"),
+    ("平安e生保", "5"),
+    ("太保团体百万医疗", "6"),
+    ("平安预防接种", "7"),
+    ("众安营运交通", "8"),
+    ("平安家财", "11"),
+    ("众安家财", "12"),
+    ("众安食责", "13"),
+    ("食品安全责任", "14"),
+    ("平安富鸿金生", "16"),
+)
 
 
 @dataclass(frozen=True)
@@ -183,9 +199,8 @@ def _apply_negative_coverage_consistency_rule(
         if not isinstance(judgement, dict):
             continue
         explanation = _judgement_text(judgement)
-        if not explanation:
-            continue
-        if not any(token in explanation for token in ("未提及", "未见", "不涵盖", "不包含", "未涵盖", "不涉及", "仅包含", "仅展示")):
+        expected_doc_id = _expected_doc_id(option_text, question)
+        if not _negative_coverage_explanation_supports_true(explanation) and not _uses_wrong_product_refs(judgement, expected_doc_id):
             continue
         statuses[option_id] = TRUE_STATUS
         issues.append(
@@ -197,6 +212,29 @@ def _apply_negative_coverage_consistency_rule(
         )
         changed = True
     return changed
+
+
+def _negative_coverage_explanation_supports_true(explanation: str) -> bool:
+    if not explanation:
+        return False
+    return any(token in explanation for token in ("未提及", "未见", "不涵盖", "不包含", "未涵盖", "不涉及", "仅包含", "仅展示"))
+
+
+def _expected_doc_id(option_text: str, question: Question) -> str:
+    for product_name, doc_id in PRODUCT_DOC_HINTS:
+        if product_name in option_text and doc_id in question.doc_ids:
+            return doc_id
+    return ""
+
+
+def _uses_wrong_product_refs(judgement: dict[str, Any], expected_doc_id: str) -> bool:
+    if not expected_doc_id:
+        return False
+    refs = judgement.get("support_refs", [])
+    if not isinstance(refs, list) or not refs:
+        return False
+    ref_doc_ids = {str(ref.get("doc_id", "")) for ref in refs if isinstance(ref, dict)}
+    return bool(ref_doc_ids) and expected_doc_id not in ref_doc_ids
 
 
 def _judgement_text(judgement: dict[str, Any]) -> str:

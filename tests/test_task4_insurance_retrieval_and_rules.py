@@ -519,6 +519,34 @@ def test_negative_coverage_option_turns_true_when_model_explanation_says_not_cov
     assert audit.recommended_answer == "B"
 
 
+def test_negative_coverage_option_turns_true_when_false_judgement_uses_wrong_product_refs():
+    question = Question(
+        qid="ins_a_008",
+        domain="insurance",
+        split="A",
+        question="关于“特定药品费用”的报销，下列哪些说法符合条款规定？",
+        options={"B": "平安安佑福重疾险不涵盖院外特定药品费用"},
+        answer_format="multi",
+        type="比较分析",
+        doc_ids=["3", "4", "5"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "B": {
+                "status": "false",
+                "support_refs": [{"doc_id": "5", "pages": "10-12"}],
+                "missing_premises": [],
+                "calculation": "",
+            }
+        },
+    )
+
+    assert audit.final_statuses["B"] == "true"
+    assert audit.recommended_answer == "B"
+
+
 def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():
     doc4 = {
         "structure": [{"title": "双耳失聪", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "双耳失聪属于重大疾病"}],
