@@ -4,7 +4,7 @@ from task4_insurance.agent import answer_question
 from task4_insurance.config import AppConfig
 from task4_insurance.pageindex_adapter import PageIndexAdapter
 from task4_insurance.question_loader import Question
-from task4_insurance.retrieval import expand_page_window, retrieve_evidence
+from task4_insurance.retrieval import BM25PageIndex, PageRecord, build_query_plan, expand_page_window, retrieve_evidence
 from task4_insurance.rules import audit_option_judgements
 
 
@@ -144,6 +144,42 @@ def test_retrieve_evidence_can_match_disease_name_page():
 
 def test_expand_page_window_adds_neighbor_pages():
     assert expand_page_window([9], page_count=12, radius=1) == "8-10"
+
+
+def test_query_plan_keeps_option_fact_terms_for_exemption_question():
+    question = Question(
+        qid="ins_a_005",
+        domain="insurance",
+        split="A",
+        question="下列哪些情形属于相应保险产品的免责范围？",
+        options={
+            "A": "平安智盈金生：被保险人因酒后驾驶导致失能失智护理状态",
+            "B": "平安安佑福重疾险：被保险人因感染艾滋病病毒（非输血、职业、器官移植）导致重大疾病",
+        },
+        answer_format="multi",
+        type="逻辑推理",
+        doc_ids=["1", "4"],
+    )
+
+    plan = build_query_plan(question)
+
+    assert "酒后驾驶" in plan.option_queries["A"].terms
+    assert "失能失智" in plan.option_queries["A"].terms
+    assert "责任免除" in plan.risk_terms
+
+
+def test_bm25_page_index_ranks_exact_clause_terms_first():
+    pages = [
+        PageRecord(doc_id="1", page=1, text="目录 保险责任 犹豫期", structure_text=""),
+        PageRecord(doc_id="1", page=6, text="责任免除 被保险人因酒后驾驶导致失能失智护理状态", structure_text=""),
+        PageRecord(doc_id="1", page=11, text="犹豫期 退还保险费", structure_text=""),
+    ]
+    index = BM25PageIndex(pages)
+
+    results = index.search(["酒后驾驶", "失能失智", "责任免除"], top_k=2)
+
+    assert [item.page for item in results] == [6, 1]
+    assert results[0].bm25_score > results[1].bm25_score
 
 
 def test_medical_compensation_rule_rejects_overpaying_option():

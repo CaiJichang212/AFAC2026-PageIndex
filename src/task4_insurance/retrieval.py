@@ -26,6 +26,95 @@ INSURANCE_SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 IMPORTANT_TERMS = tuple(INSURANCE_SYNONYMS)
+RISK_TERMS = (
+    "责任免除",
+    "保险责任",
+    "宽限期",
+    "效力中止",
+    "不承担保险责任",
+    "犹豫期",
+    "退还保险费",
+    "自杀",
+    "酒后驾驶",
+    "失能失智",
+    "水管爆裂",
+    "火灾",
+    "门急诊",
+    "门诊",
+    "住院前后",
+    "费用补偿",
+    "补偿原则",
+    "现金价值",
+    "退保费用",
+)
+
+
+@dataclass(frozen=True)
+class PageRecord:
+    doc_id: str
+    page: int
+    text: str
+    structure_text: str
+
+
+@dataclass(frozen=True)
+class OptionQuery:
+    option_id: str
+    text: str
+    terms: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class QueryPlan:
+    global_terms: tuple[str, ...]
+    option_queries: dict[str, OptionQuery]
+    risk_terms: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ScoredPage:
+    doc_id: str
+    page: int
+    tree_score: float
+    bm25_score: float
+    rule_boost: float
+    matched_terms: tuple[str, ...]
+
+    @property
+    def final_score(self) -> float:
+        return self.tree_score + self.bm25_score + self.rule_boost
+
+
+class BM25PageIndex:
+    def __init__(self, pages: list[PageRecord]):
+        self.pages = pages
+        self.documents = [_tokenize_page(page.text + " " + page.structure_text) for page in pages]
+        self.doc_freq: dict[str, int] = {}
+        for tokens in self.documents:
+            for token in set(tokens):
+                self.doc_freq[token] = self.doc_freq.get(token, 0) + 1
+        self.avg_len = sum(len(tokens) for tokens in self.documents) / max(len(self.documents), 1)
+
+    def search(self, terms: list[str] | tuple[str, ...], *, top_k: int) -> list[ScoredPage]:
+        query_tokens = _tokenize_query_terms(terms)
+        scored: list[ScoredPage] = []
+        for page, tokens in zip(self.pages, self.documents, strict=True):
+            bm25_score = _bm25_score(query_tokens, tokens, self.doc_freq, len(self.pages), self.avg_len)
+            matched = tuple(term for term in terms if term and term in page.text)
+            if bm25_score <= 0 and not matched:
+                continue
+            scored.append(
+                ScoredPage(
+                    doc_id=page.doc_id,
+                    page=page.page,
+                    tree_score=0.0,
+                    bm25_score=bm25_score,
+                    rule_boost=_rule_boost(page.text, terms),
+                    matched_terms=matched,
+                )
+            )
+        scored.sort(key=lambda item: (-item.final_score, item.page))
+        return scored[:top_k]
 
 
 @dataclass(frozen=True)
@@ -209,6 +298,106 @@ def _compact_pages(pages: list[int]) -> str:
         start = end = page
     ranges.append(f"{start}-{end}" if start != end else str(start))
     return ",".join(ranges)
+
+
+def build_query_plan(question: Question) -> QueryPlan:
+    question_text = question.question + "".join(question.options.values())
+    global_terms = _dedupe_terms(
+        [
+            *build_focus_terms(question),
+            *_extract_key_terms(question.question),
+            *[term for term in RISK_TERMS if term in question_text],
+        ]
+    )
+    option_queries = {
+        option_id: OptionQuery(
+            option_id=option_id,
+            text=option_text,
+            terms=tuple(_dedupe_terms([*_extract_product_names(option_text), *_extract_key_terms(option_text), *global_terms])),
+        )
+        for option_id, option_text in question.options.items()
+    }
+    risk_terms = _dedupe_terms([term for term in RISK_TERMS if term in question_text])
+    if "免责" in question_text:
+        risk_terms = _dedupe_terms([*risk_terms, "责任免除"])
+    return QueryPlan(global_terms=tuple(global_terms), option_queries=option_queries, risk_terms=tuple(risk_terms))
+
+
+def _extract_key_terms(text: str) -> list[str]:
+    terms: list[str] = []
+    for term in RISK_TERMS:
+        if term in text:
+            terms.append(term)
+    for value in re.findall(r"\d+(?:\.\d+)?%?|\d+(?:\.\d+)?万(?:元)?|\d+年|\d+日", text):
+        terms.append(value)
+    for chunk in re.split(r"[：:，,；;。、“”\"（）()]+", text):
+        chunk = chunk.strip()
+        if 2 <= len(chunk) <= 12 and re.search(r"[一-龥]", chunk):
+            if any(marker in chunk for marker in ("驾驶", "失能", "宽限", "中止", "自杀", "犹豫", "退还", "火灾", "水管", "门诊", "住院", "赔付", "补偿", "公式")):
+                terms.append(chunk)
+    return _dedupe_terms(terms)
+
+
+def _tokenize_query_terms(terms: list[str] | tuple[str, ...]) -> list[str]:
+    tokens: list[str] = []
+    for term in terms:
+        tokens.extend(_tokenize_page(term))
+    return tokens
+
+
+def _tokenize_page(text: str) -> list[str]:
+    normalized = _normalize(text)
+    tokens = re.findall(r"[A-Za-z0-9]+|\d+(?:\.\d+)?%?|[一-龥]{2,}", normalized)
+    grams: list[str] = []
+    for token in tokens:
+        grams.append(token)
+        if re.fullmatch(r"[一-龥]{3,}", token):
+            grams.extend(token[index : index + 2] for index in range(0, len(token) - 1))
+            grams.extend(token[index : index + 3] for index in range(0, len(token) - 2))
+    return grams
+
+
+def _bm25_score(query_tokens: list[str], doc_tokens: list[str], doc_freq: dict[str, int], doc_count: int, avg_len: float) -> float:
+    if not query_tokens or not doc_tokens:
+        return 0.0
+    k1 = 1.5
+    b = 0.75
+    counts: dict[str, int] = {}
+    for token in doc_tokens:
+        counts[token] = counts.get(token, 0) + 1
+    score = 0.0
+    doc_len = len(doc_tokens)
+    for token in query_tokens:
+        tf = counts.get(token, 0)
+        if tf == 0:
+            continue
+        df = doc_freq.get(token, 0)
+        idf = max(0.0, (doc_count - df + 0.5) / (df + 0.5))
+        score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * doc_len / max(avg_len, 1.0))))
+    return score
+
+
+def _rule_boost(text: str, terms: list[str] | tuple[str, ...]) -> float:
+    boost = 0.0
+    for term in terms:
+        if term and term in text:
+            boost += max(1.0, min(len(term), 8) / 2)
+    for term in RISK_TERMS:
+        if term in text and term in terms:
+            boost += 4.0
+    return boost
+
+
+def _dedupe_terms(terms: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for term in terms:
+        term = _normalize(term)
+        if not term or term in seen:
+            continue
+        seen.add(term)
+        result.append(term)
+    return result
 
 
 def _normalize(text: str) -> str:
