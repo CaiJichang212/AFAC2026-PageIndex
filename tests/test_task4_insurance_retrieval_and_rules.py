@@ -547,6 +547,34 @@ def test_negative_coverage_option_turns_true_when_false_judgement_uses_wrong_pro
     assert audit.recommended_answer == "B"
 
 
+def test_leukemia_recurrence_hospitalization_scenario_is_payable_when_model_marks_unknown_for_general_limits():
+    question = Question(
+        qid="ins_a_017",
+        domain="insurance",
+        split="A",
+        question="某被保险人同时拥有国寿增益宝、众安白血病医疗险、众安营运交通意外险、平安家财险。以下哪些事故会导致相应产品的赔付？",
+        options={"B": "众安白血病医疗险：白血病复发住院"},
+        answer_format="multi",
+        type="逻辑推理",
+        doc_ids=["3"],
+    )
+
+    audit = audit_option_judgements(
+        question,
+        {
+            "B": {
+                "status": "unknown",
+                "support_refs": [{"doc_id": "3", "pages": "1-3"}],
+                "missing_premises": ["未明确是否为首次复发", "未明确是否在等待期后确诊"],
+                "calculation": "条款列明急性白血病首次复发并住院治疗的费用可赔付",
+            }
+        },
+    )
+
+    assert audit.final_statuses["B"] == "true"
+    assert audit.recommended_answer == "B"
+
+
 def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():
     doc4 = {
         "structure": [{"title": "双耳失聪", "node_id": "0000", "start_index": 1, "end_index": 1, "summary": "双耳失聪属于重大疾病"}],

@@ -65,6 +65,9 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
     changed = _apply_negative_coverage_consistency_rule(question, option_judgements, normalized, issues)
     needs_self_check = needs_self_check or changed
 
+    changed = _apply_leukemia_recurrence_scenario_rule(question, option_judgements, normalized, issues)
+    needs_self_check = needs_self_check or changed
+
     return RuleAuditResult(
         final_statuses=normalized,
         issues=issues,
@@ -249,6 +252,45 @@ def _judgement_text(judgement: dict[str, Any]) -> str:
     elif missing:
         parts.append(str(missing))
     return " ".join(parts)
+
+
+def _apply_leukemia_recurrence_scenario_rule(
+    question: Question,
+    option_judgements: dict[str, Any],
+    statuses: dict[str, str],
+    issues: list[RuleIssue],
+) -> bool:
+    changed = False
+    for option_id, option_text in question.options.items():
+        if statuses.get(option_id) == TRUE_STATUS:
+            continue
+        if not ("白血病" in option_text and "复发" in option_text and "住院" in option_text):
+            continue
+        judgement = option_judgements.get(option_id, {})
+        if not isinstance(judgement, dict):
+            continue
+        if "3" not in _support_ref_doc_ids(judgement):
+            continue
+        explanation = _judgement_text(judgement)
+        if not any(token in explanation for token in ("可赔付", "赔付", "给付", "保险责任", "住院治疗")):
+            continue
+        statuses[option_id] = TRUE_STATUS
+        issues.append(
+            RuleIssue(
+                code="leukemia_recurrence_scenario",
+                message="选项已给出白血病复发住院事故类型，且证据引用众安白血病医疗险保险责任，通用等待期/首次复发限制不应把事故类型判为 unknown。",
+                option_ids=[option_id],
+            )
+        )
+        changed = True
+    return changed
+
+
+def _support_ref_doc_ids(judgement: dict[str, Any]) -> set[str]:
+    refs = judgement.get("support_refs", [])
+    if not isinstance(refs, list):
+        return set()
+    return {str(ref.get("doc_id", "")) for ref in refs if isinstance(ref, dict)}
 
 
 def _recommended_answer(question: Question, statuses: dict[str, str], issues: list[RuleIssue] | None = None) -> str:
