@@ -176,6 +176,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
     evidence = {
         "question": _question_payload(question),
         "page_selections": selections,
+        "retrieval_reasons": [selection.reason for selection in selections],
         "pages": pages,
         "option_judgements": option_judgements,
         "evidence_refs": answer_raw.get("evidence_refs", []),
@@ -282,8 +283,9 @@ def _system_prompt(stage: str) -> str:
         )
     if stage == "self_check":
         return (
-            "你是保险问答自检器。必须重新检查题干事实、证据页和 rule_issues。"
-            "题干未出现的责任触发前提不得脑补；费用补偿型医疗险不得超额赔付。"
+            "你是保险问答自检器。必须重新检查题干事实、选项事实、证据页和 rule_issues。"
+            "题干和选项都未出现的责任触发前提不得脑补；费用补偿型医疗险不得超额赔付。"
+            "如果 rule_issues 指出某选项违反硬规则，除非证据页和题干事实明确反驳该规则，否则必须把该选项判为 false。"
             "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
             "\"support_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"missing_premises\":[],\"calculation\":\"\"}},"
             "\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
@@ -291,7 +293,9 @@ def _system_prompt(stage: str) -> str:
     return (
         "你是金融保险长文本问答 Agent。只能依据 payload.evidence_pages 的证据回答，不得使用题外文档或常识补全。"
         "必须逐项判断 A/B/C/D，并输出结构化 option_judgements。"
-        "其中每个选项都要给出 status=true|false|unknown、support_refs、missing_premises、calculation。"
+        "status 只能是 true、false、unknown；证据不足时用 unknown，但 unknown 不能因为多选题而自动视为正确。"
+        "题干或选项已经明确给出的事实可以作为事实前提；题干和选项都没有出现的责任触发条件不得脑补。"
+        "其中每个选项都要给出 status、support_refs、missing_premises、calculation。"
         "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
         "\"support_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"missing_premises\":[],\"calculation\":\"\"}},"
         "\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"

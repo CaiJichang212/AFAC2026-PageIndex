@@ -10,6 +10,7 @@ from task4_insurance.agent import (
     normalize_answer,
 )
 from task4_insurance.question_loader import Question
+from task4_insurance.rules import RuleAuditResult
 
 
 def test_retrieval_guard_rejects_doc_ids_outside_question_scope():
@@ -93,9 +94,10 @@ def test_answer_question_uses_only_allowed_docs_and_records_evidence_and_usage()
 
     assert result.answer == "B"
     assert index.structure_calls == ["1"]
-    assert index.page_calls == [("1", "1-2")]
+    assert index.page_calls == [("1", "1-2"), ("1", "1-2")]
     assert result.usage.total_tokens == 23
-    assert result.evidence["page_selections"] == [PageSelection("1", "1-2", "未命中强特征，回退到首页附近页码")]
+    assert result.evidence["page_selections"] == [PageSelection("1", "1-2", "混合检索未命中强特征，回退到首页附近页码")]
+    assert result.evidence["retrieval_reasons"] == ["混合检索未命中强特征，回退到首页附近页码"]
     assert result.evidence["pages"][0]["content"] == "doc 1 evidence content"
 
 
@@ -143,3 +145,49 @@ def test_openai_compatible_llm_retries_without_json_mode_when_model_rejects_it()
     assert raw["content"] == '{"answer":"B"}'
     assert "response_format" in llm.client.chat.completions.calls[0]
     assert "response_format" not in llm.client.chat.completions.calls[1]
+
+
+def test_finalize_answer_uses_model_answer_when_audit_has_no_recommendation():
+    question = Question(
+        qid="ins_a_012",
+        domain="insurance",
+        split="A",
+        question="mock",
+        options={"A": "one", "B": "two", "C": "three", "D": "four"},
+        answer_format="multi",
+        type="mock",
+        doc_ids=["1"],
+    )
+    audit = RuleAuditResult(
+        final_statuses={"A": "unknown", "B": "unknown", "C": "unknown", "D": "unknown"},
+        issues=[],
+        needs_self_check=False,
+        recommended_answer="",
+    )
+
+    from task4_insurance.agent import _finalize_answer
+
+    assert _finalize_answer(question, {"answer": "A"}, audit) == "A"
+
+
+def test_finalize_answer_uses_rule_recommendation_when_hard_issue_exists():
+    question = Question(
+        qid="ins_a_014",
+        domain="insurance",
+        split="A",
+        question="mock",
+        options={"A": "one", "B": "two", "C": "three", "D": "four"},
+        answer_format="multi",
+        type="mock",
+        doc_ids=["1"],
+    )
+    audit = RuleAuditResult(
+        final_statuses={"A": "true", "B": "true", "C": "false", "D": "false"},
+        issues=[],
+        needs_self_check=False,
+        recommended_answer="AB",
+    )
+
+    from task4_insurance.agent import _finalize_answer
+
+    assert _finalize_answer(question, {"answer": "ABD"}, audit) == "AB"
