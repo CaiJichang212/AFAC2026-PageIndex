@@ -191,3 +191,23 @@ def test_finalize_answer_uses_rule_recommendation_when_hard_issue_exists():
     from task4_insurance.agent import _finalize_answer
 
     assert _finalize_answer(question, {"answer": "ABD"}, audit) == "AB"
+
+
+def test_normalize_option_judgements_accepts_boolean_statuses():
+    question = Question(
+        qid="ins_a_014",
+        domain="insurance",
+        split="A",
+        question="mock",
+        options={"A": "one", "B": "two"},
+        answer_format="multi",
+        type="mock",
+        doc_ids=["1"],
+    )
+
+    from task4_insurance.agent import _normalize_option_judgements
+
+    normalized = _normalize_option_judgements({"A": True, "B": False}, question)
+
+    assert normalized["A"]["status"] == "true"
+    assert normalized["B"]["status"] == "false"

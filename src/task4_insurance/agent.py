@@ -314,6 +314,14 @@ def _normalize_option_judgements(raw: dict[str, Any], question: Question) -> dic
                 "calculation": str(value.get("calculation", "")),
             }
             continue
+        if isinstance(value, bool):
+            normalized[option_id] = {
+                "status": "true" if value else "false",
+                "support_refs": [],
+                "missing_premises": [],
+                "calculation": "",
+            }
+            continue
         normalized[option_id] = {
             "status": "unknown",
             "support_refs": [],
