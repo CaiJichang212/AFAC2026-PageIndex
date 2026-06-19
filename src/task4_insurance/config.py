@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from .domains import DomainSpec, domain_pdf_path, get_domain_spec
+
 
 DEFAULT_MODEL = "ark-code-latest"
 DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/coding/v3"
@@ -21,6 +23,10 @@ class AppConfig:
     pageindex_workspace: Path
     pageindex_manifest_path: Path
     task_runs_root: Path
+    domain: str = "insurance"
+    split: str = "A"
+    domain_spec: DomainSpec | None = None
+    raw_doc_dir: Path | None = None
     model_name: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     api_key_env: str = DEFAULT_API_KEY_ENV
@@ -29,22 +35,35 @@ class AppConfig:
     def default(
         cls,
         *,
+        domain: str = "insurance",
         model_name: str | None = None,
         base_url: str | None = None,
         api_key_env: str | None = None,
     ) -> "AppConfig":
+        spec = get_domain_spec(domain)
         repo_root = Path(__file__).resolve().parents[2]
         processed_root = repo_root / "data" / "processed_data"
-        pageindex_workspace = processed_root / "pageindex" / "insurance_workspace"
+        pageindex_root = processed_root / "pageindex"
+        raw_root = repo_root / "data" / "public_dataset_upload" / "raw"
+        raw_doc_dir = raw_root / spec.raw_subdir
         return cls(
             repo_root=repo_root,
-            questions_path=repo_root / "data" / "public_dataset_upload" / "questions" / "group_a" / "insurance_questions.json",
-            raw_insurance_dir=repo_root / "data" / "public_dataset_upload" / "raw" / "insurance",
+            domain=domain,
+            split=spec.split,
+            domain_spec=spec,
+            questions_path=repo_root
+            / "data"
+            / "public_dataset_upload"
+            / "questions"
+            / "group_a"
+            / spec.questions_filename,
+            raw_doc_dir=raw_doc_dir,
+            raw_insurance_dir=raw_root / "insurance",
             processed_root=processed_root,
             pageindex_source_dir=repo_root / "open_projects" / "PageIndex",
-            pageindex_workspace=pageindex_workspace,
-            pageindex_manifest_path=processed_root / "pageindex" / "insurance_manifest.json",
-            task_runs_root=processed_root / "task4_insurance" / "runs",
+            pageindex_workspace=pageindex_root / spec.pageindex_workspace_name,
+            pageindex_manifest_path=pageindex_root / spec.pageindex_manifest_name,
+            task_runs_root=processed_root / spec.run_subdir,
             model_name=model_name or os.getenv("TASK4_MODEL", DEFAULT_MODEL),
             base_url=base_url or os.getenv("TASK4_BASE_URL", DEFAULT_BASE_URL),
             api_key_env=api_key_env or os.getenv("TASK4_API_KEY_ENV", DEFAULT_API_KEY_ENV),
@@ -78,4 +97,6 @@ def insurance_pdf_path(config: AppConfig, doc_id: str) -> Path:
     allowed = set(iter_insurance_doc_ids())
     if doc_id not in allowed:
         raise ValueError(f"Insurance doc_id {doc_id!r} is outside allowed range 1-16")
+    if config.domain == "insurance" and config.domain_spec is not None:
+        return domain_pdf_path(config, doc_id)
     return config.raw_insurance_dir / f"{doc_id}.pdf"
