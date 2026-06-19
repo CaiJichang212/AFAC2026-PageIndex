@@ -46,6 +46,10 @@ class RuleAuditResult:
 
 
 def audit_option_judgements(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
+    if question.domain == "financial_reports":
+        return _audit_without_domain_rules(question, option_judgements)
+    if question.domain != "insurance":
+        raise ValueError(f"Unsupported domain for audit: {question.domain!r}")
     normalized = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
     issues: list[RuleIssue] = []
     needs_self_check = False
@@ -76,6 +80,16 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
         issues=issues,
         needs_self_check=needs_self_check,
         recommended_answer=_recommended_answer(question, normalized, issues),
+    )
+
+
+def _audit_without_domain_rules(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
+    normalized = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
+    return RuleAuditResult(
+        final_statuses=normalized,
+        issues=[],
+        needs_self_check=False,
+        recommended_answer="",
     )
 
 

@@ -203,8 +203,12 @@ class OpenAICompatibleLLM:
         self.client = OpenAI(api_key=config.api_key(), base_url=base_url or config.base_url)
 
     def complete_json(self, stage: str, qid: str, payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        domain = "insurance"
+        question_payload = payload.get("question") if isinstance(payload, dict) else None
+        if isinstance(question_payload, dict):
+            domain = str(question_payload.get("domain") or "insurance")
         messages = [
-            {"role": "system", "content": _system_prompt(stage)},
+            {"role": "system", "content": _system_prompt(stage, domain)},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
         request = {
@@ -275,12 +279,23 @@ def _should_retry_without_json_mode(exc: Exception) -> bool:
     return "json_object" in message and "not supported" in message
 
 
-def _system_prompt(stage: str) -> str:
+def _system_prompt(stage: str, domain: str = "insurance") -> str:
     if stage == "repair_answer":
-        return (
-            "你是答案格式修复器。不要改变证据判断，只把答案修复为合法格式：mcq/tf 一个大写字母，multi 多个大写字母升序无分隔。"
-            "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{},\"evidence_refs\":[],\"calculation\":\"\",\"confidence\":\"\"}。"
-        )
+        return _REPAIR_PROMPT
+    if domain == "insurance":
+        return _insurance_prompt(stage)
+    if domain == "financial_reports":
+        return _financial_reports_prompt(stage)
+    raise ValueError(f"Unsupported prompt domain: {domain!r}")
+
+
+_REPAIR_PROMPT = (
+    "你是答案格式修复器。不要改变证据判断，只把答案修复为合法格式：mcq/tf 一个大写字母，multi 多个大写字母升序无分隔。"
+    "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{},\"evidence_refs\":[],\"calculation\":\"\",\"confidence\":\"\"}。"
+)
+
+
+def _insurance_prompt(stage: str) -> str:
     if stage == "self_check":
         return (
             "你是保险问答自检器。必须重新检查题干事实、选项事实、证据页和 rule_issues。"
@@ -299,6 +314,25 @@ def _system_prompt(stage: str) -> str:
         "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
         "\"support_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"missing_premises\":[],\"calculation\":\"\"}},"
         "\"evidence_refs\":[{\"doc_id\":\"1\",\"pages\":\"5\"}],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
+    )
+
+
+def _financial_reports_prompt(stage: str) -> str:
+    if stage == "self_check":
+        return (
+            "你是金融年报问答自检器。必须重新核对题干涉及的公司、年份、单位、币种、同比方向。"
+            "如果证据无法支持某选项，必须把该选项判为 unknown 或 false，绝不能脑补任何财务数据。"
+            "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{...},\"evidence_refs\":[...],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
+        )
+    return (
+        "你是金融年报长文本问答 Agent。仅依据 payload.evidence_pages 给出的年报正文片段回答，不得使用题外文档或常识。"
+        "回答前必须比较公司、年份、单位（亿元/万元/元）、同比方向。"
+        "证据缺失或不足以判断时，必须将选项判为 unknown，不要脑补。"
+        "calculation 字段必须显式展示单位换算和比率公式来源；evidence_refs 中只能引用 payload 给出的 doc_id 与页码。"
+        "对每个选项 A/B/C/D 给出 status (true|false|unknown)、support_refs、missing_premises、calculation。"
+        "返回 JSON：{\"answer\":\"A\",\"option_judgements\":{\"A\":{\"status\":\"true|false|unknown\","
+        "\"support_refs\":[{\"doc_id\":\"annual_byd_2024_report\",\"pages\":\"5\"}],\"missing_premises\":[],"
+        "\"calculation\":\"\"}},\"evidence_refs\":[...],\"calculation\":\"...\",\"confidence\":\"high|medium|low\"}。"
     )
 
 

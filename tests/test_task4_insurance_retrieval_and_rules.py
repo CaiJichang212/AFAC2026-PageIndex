@@ -781,3 +781,54 @@ def test_retrieve_evidence_uses_financial_default_per_doc_limit():
     # top1 + 邻居 ±1 仅覆盖 4-6，不会包含 9）
     limited = retrieve_evidence(question, index, per_doc_limit=1)
     assert not any(_contains_page(s.pages, 9) for s in limited)
+
+
+def test_audit_for_financial_reports_does_not_trigger_insurance_rules():
+    from task4_insurance.rules import audit_option_judgements
+    question = Question(
+        qid="fin_a_001",
+        domain="financial_reports",
+        split="A",
+        question="比亚迪 2025 年营业收入与 2024 年相比的变化？",
+        options={
+            "A": "营业收入实现增长",
+            "B": "营业收入下降",
+            "C": "无法确定",
+            "D": "持平",
+        },
+        answer_format="mcq",
+        type="财务指标",
+        doc_ids=["annual_byd_2024_report", "annual_byd_2025_report"],
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "calculation": "", "support_refs": [], "missing_premises": []},
+            "B": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "C": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+            "D": {"status": "false", "calculation": "", "support_refs": [], "missing_premises": []},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "true"
+    assert audit.final_statuses["B"] == "false"
+    assert audit.issues == []
+    assert audit.needs_self_check is False
+    assert audit.recommended_answer == ""
+
+
+def test_audit_rejects_unknown_domain():
+    from task4_insurance.rules import audit_option_judgements
+    question = Question(
+        qid="x_a_001",
+        domain="unknown_domain",
+        split="A",
+        question="?",
+        options={"A": "a", "B": "b"},
+        answer_format="mcq",
+        type="x",
+        doc_ids=["1"],
+    )
+    import pytest
+    with pytest.raises(ValueError, match="domain"):
+        audit_option_judgements(question, {"A": {"status": "true"}, "B": {"status": "false"}})

@@ -233,3 +233,68 @@ def test_normalize_option_judgements_uses_answer_letters_when_structured_judgeme
     assert normalized["B"]["status"] == "true"
     assert normalized["C"]["status"] == "true"
     assert normalized["D"]["status"] == "unknown"
+
+
+def test_system_prompt_returns_insurance_prompt_for_insurance_domain():
+    from task4_insurance.agent import _system_prompt
+    answer_prompt = _system_prompt("answer", "insurance")
+    self_check_prompt = _system_prompt("self_check", "insurance")
+    assert "保险" in answer_prompt
+    assert "保险" in self_check_prompt
+    assert "费用补偿" in self_check_prompt or "营运交通" in self_check_prompt
+
+
+def test_system_prompt_returns_financial_prompt_for_financial_reports_domain():
+    from task4_insurance.agent import _system_prompt
+    answer_prompt = _system_prompt("answer", "financial_reports")
+    self_check_prompt = _system_prompt("self_check", "financial_reports")
+    for keyword in ("年报", "公司", "年份"):
+        assert keyword in answer_prompt
+    for keyword in ("公司", "年份", "同比"):
+        assert keyword in self_check_prompt
+
+
+def test_system_prompt_repair_is_domain_independent():
+    from task4_insurance.agent import _system_prompt
+    insurance_repair = _system_prompt("repair_answer", "insurance")
+    financial_repair = _system_prompt("repair_answer", "financial_reports")
+    assert insurance_repair == financial_repair
+    assert "答案格式修复器" in insurance_repair
+
+
+def test_complete_json_uses_domain_from_payload(monkeypatch):
+    from task4_insurance.agent import OpenAICompatibleLLM
+    captured = {}
+
+    class FakeUsage:
+        def model_dump(self):
+            return {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+
+    class FakeMessage:
+        def __init__(self, content):
+            self.content = content
+
+    class FakeChoice:
+        def __init__(self, content):
+            self.message = FakeMessage(content)
+            self.finish_reason = "stop"
+
+    class FakeResponse:
+        def __init__(self, content):
+            self.choices = [FakeChoice(content)]
+            self.usage = FakeUsage()
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured["messages"] = kwargs["messages"]
+            return FakeResponse('{"answer":"A"}')
+
+    llm = object.__new__(OpenAICompatibleLLM)
+    llm.model_name = "fake-model"
+    llm.client = type("FakeClient", (), {"chat": type("FakeChat", (), {"completions": FakeCompletions()})()})()
+
+    payload = {"question": {"domain": "financial_reports"}}
+    llm.complete_json("answer", "fin_a_001", payload)
+
+    system_text = captured["messages"][0]["content"]
+    assert "年报" in system_text
