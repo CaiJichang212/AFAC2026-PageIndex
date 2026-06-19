@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from .domains import get_domain_spec
 from .question_loader import Question
 
 
@@ -56,7 +57,6 @@ class RetrievalProfile:
     important_terms: tuple[str, ...]
     risk_terms: tuple[str, ...]
     priority_terms: tuple[str, ...]
-    default_per_doc_limit: int
 
 
 INSURANCE_PROFILE = RetrievalProfile(
@@ -65,7 +65,6 @@ INSURANCE_PROFILE = RetrievalProfile(
     important_terms=tuple(INSURANCE_SYNONYMS),
     risk_terms=RISK_TERMS,
     priority_terms=tuple(),
-    default_per_doc_limit=4,
 )
 
 FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
@@ -148,7 +147,6 @@ FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
         "合并现金流量表",
         "利润分配",
     ),
-    default_per_doc_limit=6,
 )
 
 
@@ -251,7 +249,7 @@ class StructureIndex(Protocol):
 def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limit: int | None = None) -> list[RetrievalSelection]:
     profile = _retrieval_profile(question.domain)
     if per_doc_limit is None:
-        per_doc_limit = profile.default_per_doc_limit
+        per_doc_limit = get_domain_spec(question.domain).default_per_doc_limit
     term_groups = build_term_groups(question)
     focus_terms = build_focus_terms(question)
     query_plan = build_query_plan(question)
