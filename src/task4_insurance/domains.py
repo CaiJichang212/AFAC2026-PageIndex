@@ -120,6 +120,16 @@ def get_domain_spec(domain: str) -> DomainSpec:
         ) from None
 
 
+def _scan_pdf_files(raw_dir: Path) -> list[Path]:
+    if not raw_dir.exists():
+        return []
+    return [
+        p
+        for p in raw_dir.iterdir()
+        if p.is_file() and p.suffix.lower() == ".pdf"
+    ]
+
+
 def iter_domain_doc_ids(config: "DomainConfig") -> Iterator[str]:
     strategy = config.domain_spec.doc_id_strategy
     if strategy == "insurance_range":
@@ -129,19 +139,14 @@ def iter_domain_doc_ids(config: "DomainConfig") -> Iterator[str]:
     if strategy == "pdf_stem":
         raw_dir = config.raw_doc_dir
         stems: dict[str, Path] = {}
-        if raw_dir.exists():
-            for path in raw_dir.iterdir():
-                if not path.is_file():
-                    continue
-                if path.suffix.lower() != ".pdf":
-                    continue
-                stem = path.stem
-                if stem in stems:
-                    raise ValueError(
-                        f"Duplicate doc_id {stem!r} found in {raw_dir}: "
-                        f"{stems[stem].name} and {path.name}"
-                    )
-                stems[stem] = path
+        for path in _scan_pdf_files(raw_dir):
+            stem = path.stem
+            if stem in stems:
+                raise ValueError(
+                    f"Duplicate doc_id {stem!r} found in {raw_dir}: "
+                    f"{stems[stem].name} and {path.name}"
+                )
+            stems[stem] = path
         for stem in sorted(stems):
             yield stem
         return
@@ -161,18 +166,18 @@ def domain_pdf_path(config: "DomainConfig", doc_id: str) -> Path:
         return config.raw_doc_dir / f"{doc_id}.pdf"
     if strategy == "pdf_stem":
         raw_dir = config.raw_doc_dir
-        if raw_dir.exists():
-            for path in raw_dir.iterdir():
-                if not path.is_file():
-                    continue
-                if path.suffix.lower() != ".pdf":
-                    continue
-                if path.stem == doc_id:
-                    return path
-        raise ValueError(
-            f"Domain {config.domain_spec.name!r}: doc_id {doc_id!r} "
-            f"has no matching PDF in {raw_dir}"
-        )
+        matches = [p for p in _scan_pdf_files(raw_dir) if p.stem == doc_id]
+        if len(matches) > 1:
+            raise ValueError(
+                f"Duplicate doc_id {doc_id!r} in {raw_dir}: "
+                f"{[m.name for m in matches]}"
+            )
+        if not matches:
+            raise ValueError(
+                f"Domain {config.domain_spec.name!r}: doc_id {doc_id!r} "
+                f"has no matching PDF in {raw_dir}"
+            )
+        return matches[0]
     raise ValueError(
         f"Unknown doc_id_strategy {strategy!r} for domain {config.domain_spec.name!r}"
     )

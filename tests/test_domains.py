@@ -2,15 +2,26 @@ from __future__ import annotations
 
 import importlib
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
 from task4_insurance.config import AppConfig, insurance_pdf_path
 from task4_insurance.domains import (
+    DomainSpec,
     domain_pdf_path,
+    get_domain_spec,
     iter_domain_doc_ids,
     supported_domains,
 )
+
+
+@dataclass
+class _FakeDomainConfig:
+    domain: str
+    raw_doc_dir: Path
+    domain_spec: DomainSpec
 
 
 EXPECTED_FINANCIAL_DOC_IDS = [
@@ -98,7 +109,34 @@ def test_insurance_pdf_path_still_resolves_to_raw_insurance():
 def test_importing_domains_does_not_pull_in_app_config():
     sys.modules.pop("task4_insurance.config", None)
     sys.modules.pop("task4_insurance.domains", None)
-
-    importlib.import_module("task4_insurance.domains")
+    sys.modules.pop("task4_insurance", None)
 
     assert "task4_insurance.config" not in sys.modules
+
+    try:
+        importlib.import_module("task4_insurance.domains")
+
+        assert "task4_insurance.config" not in sys.modules
+    finally:
+        importlib.import_module("task4_insurance.config")
+        importlib.import_module("task4_insurance.domains")
+
+
+def test_domain_pdf_path_rejects_duplicate_stems(tmp_path, monkeypatch):
+    import task4_insurance.domains as domains_module
+
+    raw_dir = tmp_path
+    fake_config = _FakeDomainConfig(
+        domain="financial_reports",
+        raw_doc_dir=raw_dir,
+        domain_spec=get_domain_spec("financial_reports"),
+    )
+
+    monkeypatch.setattr(
+        domains_module,
+        "_scan_pdf_files",
+        lambda _raw_dir: [Path("foo.pdf"), Path("foo.PDF")],
+    )
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        domains_module.domain_pdf_path(fake_config, "foo")
