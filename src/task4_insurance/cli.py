@@ -9,8 +9,9 @@ from pathlib import Path
 from .agent import OpenAICompatibleLLM, answer_question
 from .audit import AuditWriter
 from .config import AppConfig
+from .domains import iter_domain_doc_ids, supported_domains
 from .pageindex_adapter import PageIndexAdapter
-from .question_loader import Question, load_insurance_questions
+from .question_loader import Question, load_insurance_questions, load_questions
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,15 +19,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None, help="OpenAI-compatible model name; defaults to docs/模型配置.md")
     parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
     parser.add_argument("--api-key-env", default=None, help="Environment variable name for API key")
+    parser.add_argument(
+        "--domain",
+        choices=supported_domains(),
+        default="insurance",
+        help="Question domain to operate on (default: insurance)",
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
-    prepare = subparsers.add_parser("prepare-index", help="Build or reuse PageIndex cache for the 16 insurance PDFs")
-    prepare.add_argument("--force", action="store_true", help="Re-index all insurance PDFs")
+    prepare = subparsers.add_parser("prepare-index", help="Build or reuse PageIndex cache for the active domain")
+    prepare.add_argument("--force", action="store_true", help="Re-index all PDFs in the active domain")
 
-    run_a = subparsers.add_parser("run-a", help="Answer all insurance A-list questions")
-    run_a.add_argument("--run-id", default=None, help="Run directory name under data/processed_data/task4_insurance/runs")
+    run_a = subparsers.add_parser("run-a", help="Answer all A-list questions for the active domain")
+    run_a.add_argument("--run-id", default=None, help="Run directory name under the active domain's runs root")
     run_a.add_argument("--force-index", action="store_true", help="Re-index PDFs before answering")
-    run_a.add_argument("--qids", nargs="+", default=None, help="Optional subset of question ids to run, e.g. ins_a_001 ins_a_002")
+    run_a.add_argument("--qids", nargs="+", default=None, help="Optional subset of question ids to run")
     run_a.add_argument("--limit", type=int, default=None, help="Optional max number of filtered questions to run")
 
     inspect = subparsers.add_parser("inspect-question", help="Run one question and print its audited result")
@@ -35,7 +42,12 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--force-index", action="store_true", help="Re-index PDFs before answering")
 
     args = parser.parse_args(argv)
-    config = AppConfig.default(model_name=args.model, base_url=args.base_url, api_key_env=args.api_key_env)
+    config = AppConfig.default(
+        domain=args.domain,
+        model_name=args.model,
+        base_url=args.base_url,
+        api_key_env=args.api_key_env,
+    )
 
     if args.command == "prepare-index":
         return _prepare_index(config, force=args.force)
@@ -64,14 +76,18 @@ def _run_questions(
     qids: list[str] | None = None,
     limit: int | None = None,
 ) -> int:
-    questions = load_insurance_questions(config)
-    questions = _filter_questions(questions, qids=qids, limit=limit)
+    questions = load_questions(config)
+    questions = _filter_questions(questions, qids=qids, limit=limit, config=config)
     run_dir = _run_dir(config, run_id)
     audit = AuditWriter(run_dir)
     audit.write_meta(_run_meta(config, run_dir, len(questions)))
 
     adapter = PageIndexAdapter(config)
-    all_doc_ids = sorted({doc_id for question in questions for doc_id in question.doc_ids}, key=int)
+    doc_order = {doc_id: index for index, doc_id in enumerate(iter_domain_doc_ids(config))}
+    all_doc_ids = sorted(
+        {doc_id for question in questions for doc_id in question.doc_ids},
+        key=lambda doc_id: (doc_order.get(doc_id, len(doc_order)), doc_id),
+    )
     _timed(audit, "summary", "prepare_index", lambda: adapter.prepare_index(force=force_index, doc_ids=all_doc_ids))
     llm = OpenAICompatibleLLM(config)
 
@@ -83,10 +99,10 @@ def _run_questions(
 
 
 def _inspect_question(config: AppConfig, *, qid: str, run_id: str | None = None, force_index: bool = False) -> int:
-    questions = load_insurance_questions(config)
+    questions = load_questions(config)
     question_by_id = {question.qid: question for question in questions}
     if qid not in question_by_id:
-        raise KeyError(f"Unknown insurance A-list qid: {qid}")
+        raise KeyError(f"Unknown {config.domain} {config.split}-list qid: {qid}")
 
     run_dir = _run_dir(config, run_id) / qid
     audit = AuditWriter(run_dir)
@@ -140,25 +156,33 @@ def _run_meta(config: AppConfig, run_dir: Path, question_count: int) -> dict[str
         "base_url": config.base_url,
         "api_key_env": config.api_key_env,
         "questions_path": str(config.questions_path),
-        "raw_insurance_dir": str(config.raw_insurance_dir),
+        "raw_doc_dir": str(config.raw_doc_dir),
         "pageindex_source_dir": str(config.pageindex_source_dir),
         "pageindex_workspace": str(config.pageindex_workspace),
         "pageindex_manifest_path": str(config.pageindex_manifest_path),
         "run_dir": str(run_dir),
-        "domain": "insurance",
-        "split": "A",
+        "domain": config.domain,
+        "split": config.split,
         "question_count": question_count,
     }
 
 
-def _filter_questions(questions: list[Question], *, qids: list[str] | None, limit: int | None) -> list[Question]:
+def _filter_questions(
+    questions: list[Question],
+    *,
+    qids: list[str] | None,
+    limit: int | None,
+    config: AppConfig,
+) -> list[Question]:
     filtered = questions
     if qids:
         qid_set = set(qids)
         known_qids = {question.qid for question in questions}
         unknown_qids = [qid for qid in qids if qid not in known_qids]
         if unknown_qids:
-            raise KeyError(f"Unknown insurance A-list qid(s): {', '.join(unknown_qids)}")
+            raise KeyError(
+                f"Unknown {config.domain} {config.split}-list qid(s): {', '.join(unknown_qids)}"
+            )
         filtered = [question for question in questions if question.qid in qid_set]
     if limit is not None:
         if limit < 1:

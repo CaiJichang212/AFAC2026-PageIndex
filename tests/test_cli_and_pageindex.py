@@ -103,7 +103,7 @@ def test_inspect_question_prepares_only_question_doc_ids(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "OpenAICompatibleLLM", lambda cfg: FakeLLM())
     monkeypatch.setattr(cli, "answer_question", fake_answer_question)
     monkeypatch.setattr(cli, "_run_dir", lambda _config, _run_id: tmp_path / "run")
-    monkeypatch.setattr(cli, "load_insurance_questions", lambda _config: [question])
+    monkeypatch.setattr(cli, "load_questions", lambda _config: [question])
 
     cli._inspect_question(config, qid="ins_a_001", run_id="demo", force_index=False)
 
@@ -149,7 +149,7 @@ def test_run_questions_can_filter_small_batch(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "OpenAICompatibleLLM", lambda cfg: FakeLLM())
     monkeypatch.setattr(cli, "_answer_one", fake_answer_one)
     monkeypatch.setattr(cli, "_run_dir", lambda _config, _run_id: tmp_path / "run")
-    monkeypatch.setattr(cli, "load_insurance_questions", lambda _config: questions)
+    monkeypatch.setattr(cli, "load_questions", lambda _config: questions)
 
     cli._run_questions(config, run_id="demo", force_index=False, qids=["ins_a_002", "ins_a_003"], limit=1)
 
@@ -246,3 +246,101 @@ def test_load_manifest_legacy_insurance_without_domain_field(tmp_path):
 
     assert result["domain"] == "insurance"
     assert "1" in result["documents"]
+
+
+def test_main_default_constructs_insurance_config(monkeypatch):
+    captured = {}
+
+    def fake_run_questions(config, *, run_id, force_index, qids, limit):
+        captured["domain"] = config.domain
+        captured["split"] = config.split
+        captured["questions_path"] = str(config.questions_path)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_questions", fake_run_questions)
+    cli.main(["run-a", "--limit", "1"])
+    assert captured["domain"] == "insurance"
+    assert captured["split"] == "A"
+    assert captured["questions_path"].endswith("insurance_questions.json")
+
+
+def test_main_with_domain_flag_constructs_financial_config(monkeypatch):
+    captured = {}
+
+    def fake_run_questions(config, *, run_id, force_index, qids, limit):
+        captured["domain"] = config.domain
+        captured["split"] = config.split
+        captured["questions_path"] = str(config.questions_path)
+        captured["raw_doc_dir"] = str(config.raw_doc_dir)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_questions", fake_run_questions)
+    cli.main(["--domain", "financial_reports", "run-a", "--limit", "1"])
+    assert captured["domain"] == "financial_reports"
+    assert captured["split"] == "A"
+    assert captured["questions_path"].endswith("financial_reports_questions.json")
+    assert captured["raw_doc_dir"].endswith("financial_reports")
+
+
+def test_run_questions_sorts_financial_doc_ids_without_int(monkeypatch, tmp_path):
+    config = AppConfig.default(domain="financial_reports")
+    questions = [
+        Question("fin_a_001", "financial_reports", "A", "q1", {"A": "a"}, "mcq", "mock", ["annual_byd_2025_report"]),
+        Question("fin_a_002", "financial_reports", "A", "q2", {"A": "a"}, "mcq", "mock", ["annual_byd_2024_report", "annual_byd_2025_report"]),
+    ]
+    recorded = {"answered": []}
+
+    class FakeAdapter:
+        def __init__(self, _config):
+            self.config = _config
+
+        def prepare_index(self, *, force=False, doc_ids=None):
+            recorded["prepared_doc_ids"] = list(doc_ids) if doc_ids is not None else None
+            return {"documents": {}}
+
+        def scoped(self, allowed_doc_ids):
+            return self
+
+    class FakeLLM:
+        model_name = "fake-model"
+
+    def fake_answer_one(question, adapter, llm, audit):
+        recorded["answered"].append(question.qid)
+        return AnswerResult(qid=question.qid, answer="A", usage=TokenUsage(1, 1, 2), evidence={}, raw_response={}, model_calls=[])
+
+    monkeypatch.setattr(cli, "PageIndexAdapter", FakeAdapter)
+    monkeypatch.setattr(cli, "OpenAICompatibleLLM", lambda cfg: FakeLLM())
+    monkeypatch.setattr(cli, "_answer_one", fake_answer_one)
+    monkeypatch.setattr(cli, "_run_dir", lambda _config, _run_id: tmp_path / "run")
+    monkeypatch.setattr(cli, "load_questions", lambda _config: questions)
+
+    cli._run_questions(config, run_id="demo", force_index=False, qids=None, limit=None)
+
+    # 排序应按 iter_domain_doc_ids 顺序（即 PDF stem 排序）
+    assert recorded["prepared_doc_ids"] == sorted({"annual_byd_2024_report", "annual_byd_2025_report"})
+    assert recorded["answered"] == ["fin_a_001", "fin_a_002"]
+
+
+def test_run_meta_uses_generic_field_names_and_active_domain(tmp_path):
+    config = AppConfig.default(domain="financial_reports")
+    run_dir = config.task_runs_root / "demo"
+    meta = cli._run_meta(config, run_dir, question_count=3)
+
+    assert meta["domain"] == "financial_reports"
+    assert meta["split"] == "A"
+    assert meta["raw_doc_dir"].endswith("financial_reports")
+    assert "raw_insurance_dir" not in meta
+    assert meta["questions_path"].endswith("financial_reports_questions.json")
+    assert meta["pageindex_workspace"].endswith("financial_reports_workspace")
+    assert meta["pageindex_manifest_path"].endswith("financial_reports_manifest.json")
+    assert "task4_financial_reports/runs" in meta["run_dir"]
+
+
+def test_inspect_question_unknown_qid_raises_with_active_domain(monkeypatch, tmp_path):
+    config = AppConfig.default(domain="financial_reports")
+    monkeypatch.setattr(cli, "load_questions", lambda _cfg: [])
+    monkeypatch.setattr(cli, "PageIndexAdapter", lambda _cfg: type("Stub", (), {"prepare_index": lambda *a, **k: {"documents": {}}, "scoped": lambda *a, **k: None})())
+    monkeypatch.setattr(cli, "_run_dir", lambda _config, _run_id: tmp_path / "run")
+
+    with pytest.raises(KeyError, match="financial_reports"):
+        cli._inspect_question(config, qid="fin_a_999", run_id="demo", force_index=False)
