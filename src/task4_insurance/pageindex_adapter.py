@@ -11,7 +11,8 @@ from typing import Any
 import PyPDF2
 import pymupdf
 
-from .config import AppConfig, insurance_pdf_path, iter_insurance_doc_ids
+from .config import AppConfig
+from .domains import domain_pdf_path, iter_domain_doc_ids
 from .agent import RetrievalGuard
 
 
@@ -32,9 +33,9 @@ class PageIndexAdapter:
 
     def prepare_index(self, *, force: bool = False, doc_ids: list[str] | tuple[str, ...] | set[str] | None = None) -> dict[str, Any]:
         docs = self.manifest.setdefault("documents", {})
-        target_doc_ids = _normalize_doc_ids(doc_ids)
+        target_doc_ids = _normalize_doc_ids(self.config, doc_ids)
         for doc_id in target_doc_ids:
-            source_path = insurance_pdf_path(self.config, doc_id).resolve()
+            source_path = domain_pdf_path(self.config, doc_id).resolve()
             entry = docs.get(doc_id)
             pageindex_doc_id = entry.get("pageindex_doc_id") if isinstance(entry, dict) else None
             reusable = (
@@ -74,9 +75,24 @@ class PageIndexAdapter:
         return str(entry["pageindex_doc_id"])
 
     def _load_manifest(self) -> dict[str, Any]:
-        if self.config.pageindex_manifest_path.exists():
-            return json.loads(self.config.pageindex_manifest_path.read_text(encoding="utf-8"))
-        return {"domain": "insurance", "documents": {}}
+        if not self.config.pageindex_manifest_path.exists():
+            return {"domain": self.config.domain, "documents": {}}
+        data = json.loads(self.config.pageindex_manifest_path.read_text(encoding="utf-8"))
+        existing = data.get("domain")
+        if existing is None:
+            if self.config.domain == "insurance":
+                data["domain"] = "insurance"
+                return data
+            raise ValueError(
+                f"Legacy manifest without domain at {self.config.pageindex_manifest_path}; "
+                f"cannot reuse for domain={self.config.domain!r}"
+            )
+        if existing != self.config.domain:
+            raise ValueError(
+                f"Manifest at {self.config.pageindex_manifest_path} declares domain={existing!r}, "
+                f"but config requested domain={self.config.domain!r}"
+            )
+        return data
 
     def _save_manifest(self) -> None:
         self.config.pageindex_manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,10 +109,11 @@ class PageIndexAdapter:
     def _build_lightweight_pdf_doc(self, source_path: Path) -> dict[str, Any]:
         pages = _extract_pdf_pages(source_path)
         page_texts = [page["content"] for page in pages]
+        summary_keywords = self.config.domain_spec.summary_keywords
         structure = []
         for page_num, page_text in enumerate(page_texts, start=1):
             title = _page_title(page_text, page_num)
-            summary = _page_summary(page_text)
+            summary = _page_summary(page_text, summary_keywords)
             structure.append(
                 {
                     "title": title,
@@ -131,16 +148,16 @@ class QuestionScopedPageIndex:
         return self.adapter.get_pages(doc_id, pages)
 
 
-def _normalize_doc_ids(doc_ids: list[str] | tuple[str, ...] | set[str] | None) -> list[str]:
-    allowed_doc_ids = set(iter_insurance_doc_ids())
+def _normalize_doc_ids(config: AppConfig, doc_ids: list[str] | tuple[str, ...] | set[str] | None) -> list[str]:
+    allowed_doc_ids = set(iter_domain_doc_ids(config))
     if doc_ids is None:
-        return list(iter_insurance_doc_ids())
+        return list(iter_domain_doc_ids(config))
 
     normalized: list[str] = []
     seen: set[str] = set()
     for doc_id in [str(value) for value in doc_ids]:
         if doc_id not in allowed_doc_ids:
-            raise ValueError(f"Insurance doc_id {doc_id!r} is outside allowed range 1-16")
+            raise ValueError(f"{config.domain} doc_id {doc_id!r} is not registered for this domain")
         if doc_id not in seen:
             seen.add(doc_id)
             normalized.append(doc_id)
@@ -168,7 +185,7 @@ def _page_title(page_text: str, page_num: int) -> str:
     return f"Page {page_num}"
 
 
-def _page_summary(page_text: str) -> str:
+def _page_summary(page_text: str, keywords: tuple[str, ...]) -> str:
     lines = [_normalize_text(line) for line in page_text.splitlines()]
     lines = [line for line in lines if line]
     if not lines:
@@ -187,7 +204,7 @@ def _page_summary(page_text: str) -> str:
         add_fragment(line[:120])
 
     for line in lines:
-        if _looks_important(line):
+        if _looks_important(line, keywords):
             add_fragment(line[:160])
         if len(" | ".join(fragments)) >= 420:
             break
@@ -200,22 +217,7 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _looks_important(line: str) -> bool:
-    keywords = (
-        "借款",
-        "保单贷款",
-        "现金价值",
-        "个人账户价值",
-        "退保费用",
-        "费用补偿",
-        "补偿原则",
-        "责任免除",
-        "免赔额",
-        "有效客票",
-        "营运交通工具",
-        "交通工具内",
-        "个人养老金",
-    )
+def _looks_important(line: str, keywords: tuple[str, ...]) -> bool:
     if any(keyword in line for keyword in keywords):
         return True
     if any(token in line for token in ("=", "%", "比例", "公式")):

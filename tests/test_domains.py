@@ -140,3 +140,13 @@ def test_domain_pdf_path_rejects_duplicate_stems(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="Duplicate"):
         domains_module.domain_pdf_path(fake_config, "foo")
+
+
+def test_financial_pageindex_workspace_path_is_isolated_from_insurance():
+    from task4_insurance.config import AppConfig
+
+    insurance = AppConfig.default()
+    financial = AppConfig.default(domain="financial_reports")
+
+    assert insurance.pageindex_workspace != financial.pageindex_workspace
+    assert insurance.pageindex_manifest_path != financial.pageindex_manifest_path

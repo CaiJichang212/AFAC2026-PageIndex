@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from task4_insurance import cli
 from task4_insurance.agent import AnswerResult, TokenUsage
 from task4_insurance.config import AppConfig
@@ -153,3 +155,94 @@ def test_run_questions_can_filter_small_batch(monkeypatch, tmp_path):
 
     assert recorded["answered"] == ["ins_a_002"]
     assert recorded["prepared_doc_ids"] == ["2"]
+
+
+def test_prepare_index_for_financial_reports_writes_only_requested_doc_id(monkeypatch):
+    config = AppConfig.default(domain="financial_reports")
+
+    class FakeClient:
+        def __init__(self):
+            self.documents = {}
+            self.saved_doc_ids = []
+
+        def _save_doc(self, doc_id):
+            self.saved_doc_ids.append(doc_id)
+            self.documents[doc_id] = {"id": doc_id}
+
+    adapter = object.__new__(cli.PageIndexAdapter)
+    adapter.config = config
+    adapter.client = FakeClient()
+    adapter.manifest = {"domain": "financial_reports", "documents": {}}
+    adapter._save_manifest = lambda: None
+    adapter._build_lightweight_pdf_doc = lambda source_path: {
+        "type": "pdf",
+        "path": str(source_path),
+        "doc_name": source_path.name,
+        "doc_description": "",
+        "page_count": 1,
+        "structure": [],
+    }
+
+    manifest = cli.PageIndexAdapter.prepare_index(adapter, doc_ids=["annual_byd_2024_report"])
+
+    assert sorted(manifest["documents"]) == ["annual_byd_2024_report"]
+    entry = manifest["documents"]["annual_byd_2024_report"]
+    assert entry["source_path"].endswith("annual_byd_2024_report.PDF")
+    assert manifest["domain"] == "financial_reports"
+
+
+def test_prepare_index_rejects_doc_ids_outside_domain():
+    config = AppConfig.default(domain="financial_reports")
+    adapter = object.__new__(cli.PageIndexAdapter)
+    adapter.config = config
+    adapter.manifest = {"domain": "financial_reports", "documents": {}}
+
+    with pytest.raises(ValueError):
+        cli.PageIndexAdapter.prepare_index(adapter, doc_ids=["1"])
+
+
+def test_load_manifest_default_for_financial_reports(tmp_path):
+    from task4_insurance.pageindex_adapter import PageIndexAdapter
+
+    config = AppConfig.default(domain="financial_reports")
+    adapter = object.__new__(PageIndexAdapter)
+    adapter.config = config
+    object.__setattr__(adapter.config, "pageindex_manifest_path", tmp_path / "non_existing.json")
+
+    result = PageIndexAdapter._load_manifest(adapter)
+
+    assert result == {"domain": "financial_reports", "documents": {}}
+
+
+def test_load_manifest_rejects_cross_domain(tmp_path):
+    import json as _json
+
+    from task4_insurance.pageindex_adapter import PageIndexAdapter
+
+    config = AppConfig.default(domain="financial_reports")
+    adapter = object.__new__(PageIndexAdapter)
+    adapter.config = config
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(_json.dumps({"domain": "insurance", "documents": {}}), encoding="utf-8")
+    object.__setattr__(adapter.config, "pageindex_manifest_path", manifest_path)
+
+    with pytest.raises(ValueError, match="domain"):
+        PageIndexAdapter._load_manifest(adapter)
+
+
+def test_load_manifest_legacy_insurance_without_domain_field(tmp_path):
+    import json as _json
+
+    from task4_insurance.pageindex_adapter import PageIndexAdapter
+
+    config = AppConfig.default()
+    adapter = object.__new__(PageIndexAdapter)
+    adapter.config = config
+    manifest_path = tmp_path / "legacy.json"
+    manifest_path.write_text(_json.dumps({"documents": {"1": {}}}), encoding="utf-8")
+    object.__setattr__(adapter.config, "pageindex_manifest_path", manifest_path)
+
+    result = PageIndexAdapter._load_manifest(adapter)
+
+    assert result["domain"] == "insurance"
+    assert "1" in result["documents"]
