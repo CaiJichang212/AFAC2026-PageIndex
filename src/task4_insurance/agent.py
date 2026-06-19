@@ -247,18 +247,6 @@ def _question_payload(question: Question) -> dict[str, Any]:
     }
 
 
-def _parse_page_selections(raw: dict[str, Any], guard: RetrievalGuard) -> list[PageSelection]:
-    selections: list[PageSelection] = []
-    for item in raw.get("selections", []):
-        doc_id = str(item.get("doc_id", ""))
-        pages = str(item.get("pages", "")).strip()
-        if not doc_id or not pages:
-            continue
-        guard.validate_doc_ids([doc_id])
-        selections.append(PageSelection(doc_id=doc_id, pages=pages, reason=str(item.get("reason", ""))))
-    return selections
-
-
 def _model_call(stage: str, model: str, usage: TokenUsage, raw: dict[str, Any]) -> dict[str, Any]:
     return {"stage": stage, "model": model, "usage": usage.asdict(), "raw": raw}
 

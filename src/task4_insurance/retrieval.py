@@ -57,6 +57,7 @@ class RetrievalProfile:
     important_terms: tuple[str, ...]
     risk_terms: tuple[str, ...]
     priority_terms: tuple[str, ...]
+    page_window_radius: int = 1
 
 
 INSURANCE_PROFILE = RetrievalProfile(
@@ -135,18 +136,25 @@ FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
         "归属于上市公司股东的净利润",
         "归母净利润",
         "经营活动产生的现金流量净额",
+        "经营活动现金流",
+        "筹资活动产生的现金流量净额",
+        "投资活动产生的现金流量净额",
+        "现金流量表",
+        "合并现金流量表",
         "研发投入",
         "研发费用",
+        "研发投入占营业收入比例",
+        "研发费用占营业收入比例",
         "现金分红",
         "每10股派发",
         "利润分配预案",
         "分红占净利润比例",
         "股份回购",
+        "回购股份",
         "主要会计数据和财务指标",
-        "现金流量表",
-        "合并现金流量表",
         "利润分配",
     ),
+    page_window_radius=2,
 )
 
 
@@ -276,7 +284,7 @@ def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limi
             top_pages = [item.page for item in sorted(merged, key=lambda item: (-item.final_score, item.page))[:per_doc_limit]]
         else:
             top_pages = [1]
-        expanded_pages = expand_page_window(top_pages, page_count=page_count, radius=1)
+        expanded_pages = expand_page_window(top_pages, page_count=page_count, radius=profile.page_window_radius)
         reason = "混合检索命中：" + "、".join(matched_terms[:8]) if matched_terms else "混合检索未命中强特征，回退到首页附近页码"
         selections.append(RetrievalSelection(doc_id=doc_id, pages=expanded_pages, reason=reason))
     return selections

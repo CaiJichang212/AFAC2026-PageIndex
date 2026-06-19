@@ -53,6 +53,42 @@ def test_build_lightweight_pdf_doc_includes_cached_pages_for_retrieval():
     assert doc["pages"][0]["content"]
 
 
+def test_detect_repeated_header_skips_running_header_for_long_pdf():
+    from task4_insurance.pageindex_adapter import _detect_repeated_header_lines, _page_title
+
+    page_texts = []
+    for idx in range(1, 21):
+        if idx == 5:
+            page_texts.append(
+                "比亚迪股份有限公司2024 年年度报告全文\n第三节 主要会计数据和财务指标\n营业收入 777,102,455"
+            )
+        elif idx == 9:
+            page_texts.append(
+                "比亚迪股份有限公司2024 年年度报告全文\n利润分配预案\n每10股派发现金分红 39.74元（含税）"
+            )
+        else:
+            page_texts.append(
+                f"比亚迪股份有限公司2024 年年度报告全文\n第 {idx} 页\n常规正文 {idx}"
+            )
+
+    headers = _detect_repeated_header_lines(page_texts)
+    assert "比亚迪股份有限公司2024 年年度报告全文" in headers
+
+    # 跳过页眉后，第 5 页与第 9 页的 title 应反映真实小节，而不是页眉。
+    title_page_5 = _page_title(page_texts[4], 5, skip_lines=headers)
+    title_page_9 = _page_title(page_texts[8], 9, skip_lines=headers)
+    assert "主要会计数据和财务指标" in title_page_5
+    assert "利润分配预案" in title_page_9
+
+
+def test_detect_repeated_header_returns_empty_for_short_pdf():
+    from task4_insurance.pageindex_adapter import _detect_repeated_header_lines
+
+    # 短 PDF（< min_pages）不应误判页眉。
+    pages = ["保险条款总则\n第一条 ...", "保险责任\n本保险..."]
+    assert _detect_repeated_header_lines(pages) == frozenset()
+
+
 def test_inspect_question_prepares_only_question_doc_ids(monkeypatch, tmp_path):
     config = AppConfig.default()
     question = Question(
@@ -246,6 +282,10 @@ def test_load_manifest_legacy_insurance_without_domain_field(tmp_path):
 
     assert result["domain"] == "insurance"
     assert "1" in result["documents"]
+    # Legacy manifests should be upgraded on disk so subsequent reads see the
+    # domain field directly.
+    persisted = _json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted.get("domain") == "insurance"
 
 
 def test_main_default_constructs_insurance_config(monkeypatch):

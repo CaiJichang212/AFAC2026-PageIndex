@@ -11,11 +11,11 @@ from .audit import AuditWriter
 from .config import AppConfig
 from .domains import iter_domain_doc_ids, supported_domains
 from .pageindex_adapter import PageIndexAdapter
-from .question_loader import Question, load_insurance_questions, load_questions
+from .question_loader import Question, load_questions
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Task4 insurance A-list PageIndex QA pipeline")
+    parser = argparse.ArgumentParser(description="Task4 PageIndex QA pipeline (insurance / financial_reports)")
     parser.add_argument("--model", default=None, help="OpenAI-compatible model name; defaults to docs/模型配置.md")
     parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
     parser.add_argument("--api-key-env", default=None, help="Environment variable name for API key")

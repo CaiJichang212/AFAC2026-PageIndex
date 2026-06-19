@@ -8,7 +8,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import PyPDF2
 import pymupdf
 
 from .config import AppConfig
@@ -82,6 +81,8 @@ class PageIndexAdapter:
         if existing is None:
             if self.config.domain == "insurance":
                 data["domain"] = "insurance"
+                self.manifest = data
+                self._save_manifest()
                 return data
             raise ValueError(
                 f"Legacy manifest without domain at {self.config.pageindex_manifest_path}; "
@@ -110,9 +111,10 @@ class PageIndexAdapter:
         pages = _extract_pdf_pages(source_path)
         page_texts = [page["content"] for page in pages]
         summary_keywords = self.config.domain_spec.summary_keywords
+        repeated_header_lines = _detect_repeated_header_lines(page_texts)
         structure = []
         for page_num, page_text in enumerate(page_texts, start=1):
-            title = _page_title(page_text, page_num)
+            title = _page_title(page_text, page_num, skip_lines=repeated_header_lines)
             summary = _page_summary(page_text, summary_keywords)
             structure.append(
                 {
@@ -164,11 +166,6 @@ def _normalize_doc_ids(config: AppConfig, doc_ids: list[str] | tuple[str, ...] |
     return normalized
 
 
-def _count_pdf_pages(source_path: Path) -> int:
-    with source_path.open("rb") as f:
-        return len(PyPDF2.PdfReader(f).pages)
-
-
 def _extract_pdf_pages(source_path: Path) -> list[dict[str, Any]]:
     doc = pymupdf.open(str(source_path))
     try:
@@ -177,12 +174,62 @@ def _extract_pdf_pages(source_path: Path) -> list[dict[str, Any]]:
         doc.close()
 
 
-def _page_title(page_text: str, page_num: int) -> str:
+def _page_title(page_text: str, page_num: int, *, skip_lines: frozenset[str] | None = None) -> str:
+    skip_lines = skip_lines or frozenset()
+    fallback: str | None = None
     for line in page_text.splitlines():
         normalized = _normalize_text(line)
-        if normalized:
+        if not normalized:
+            continue
+        if normalized in skip_lines:
+            continue
+        # Prefer the first content line that contains Chinese characters; fall
+        # back to the first non-empty / non-skip line (e.g. for English pages
+        # or table-only pages).
+        if re.search(r"[一-龥]", normalized):
             return normalized[:80]
+        if fallback is None:
+            fallback = normalized
+    if fallback is not None:
+        return fallback[:80]
     return f"Page {page_num}"
+
+
+def _detect_repeated_header_lines(
+    page_texts: list[str],
+    *,
+    min_occurrence_ratio: float = 0.4,
+    min_pages: int = 5,
+) -> frozenset[str]:
+    """Detect header/footer lines that appear as the first non-empty line on many pages.
+
+    For long PDFs (e.g. financial annual reports) the same page header repeats
+    on every page, swallowing the title slot and giving every page the same
+    structure summary anchor. This helper identifies those repeated first
+    lines so callers can skip them when picking a real title.
+    """
+    if len(page_texts) < min_pages:
+        return frozenset()
+    counts: dict[str, int] = {}
+    for text in page_texts:
+        for line in text.splitlines():
+            normalized = _normalize_text(line)
+            if not normalized:
+                continue
+            if not _is_header_candidate(normalized):
+                break
+            counts[normalized] = counts.get(normalized, 0) + 1
+            break
+    threshold = max(min_pages, int(len(page_texts) * min_occurrence_ratio))
+    return frozenset(line for line, occurrences in counts.items() if occurrences >= threshold)
+
+
+def _is_header_candidate(line: str) -> bool:
+    if len(line) > 60:
+        return False
+    if not re.search(r"[一-龥]", line):
+        return False
+    return True
 
 
 def _page_summary(page_text: str, keywords: tuple[str, ...]) -> str:
