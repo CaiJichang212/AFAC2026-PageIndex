@@ -1,7 +1,10 @@
 from pathlib import Path
 
+import pytest
+
 from task4_insurance.config import AppConfig, insurance_pdf_path, iter_insurance_doc_ids
-from task4_insurance.question_loader import load_insurance_questions
+from task4_insurance.domains import domain_pdf_path
+from task4_insurance.question_loader import load_insurance_questions, load_questions
 
 
 def test_insurance_doc_ids_map_exactly_to_16_readonly_pdfs():
@@ -53,3 +56,35 @@ def test_default_app_config_for_financial_reports_resolves_paths():
     assert cfg.pageindex_workspace.name == "financial_reports_workspace"
     assert cfg.pageindex_manifest_path.name == "financial_reports_manifest.json"
     assert "task4_financial_reports/runs" in str(cfg.task_runs_root)
+
+
+def test_load_questions_for_financial_reports_returns_20_questions():
+    cfg = AppConfig.default(domain="financial_reports")
+
+    questions = load_questions(cfg)
+
+    assert len(questions) == 20
+    assert questions[0].qid == "fin_a_001"
+    assert {q.domain for q in questions} == {"financial_reports"}
+    assert {q.split for q in questions} == {"A"}
+    for q in questions:
+        for doc_id in q.doc_ids:
+            path = domain_pdf_path(cfg, doc_id)
+            assert path.exists()
+
+
+def test_load_insurance_questions_still_returns_20_insurance_a_questions():
+    cfg = AppConfig.default()
+
+    questions = load_insurance_questions(cfg)
+
+    assert len(questions) == 20
+    assert {q.domain for q in questions} == {"insurance"}
+    assert questions[0].qid == "ins_a_001"
+
+
+def test_load_insurance_questions_rejects_non_insurance_config():
+    cfg = AppConfig.default(domain="financial_reports")
+
+    with pytest.raises(ValueError, match="insurance"):
+        load_insurance_questions(cfg)
