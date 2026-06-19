@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from .domains import DomainSpec, domain_pdf_path, get_domain_spec
+from .domains import DomainSpec, get_domain_spec
 
 
 DEFAULT_MODEL = "ark-code-latest"
@@ -23,10 +23,10 @@ class AppConfig:
     pageindex_workspace: Path
     pageindex_manifest_path: Path
     task_runs_root: Path
+    domain_spec: DomainSpec
+    raw_doc_dir: Path
     domain: str = "insurance"
     split: str = "A"
-    domain_spec: DomainSpec | None = None
-    raw_doc_dir: Path | None = None
     model_name: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     api_key_env: str = DEFAULT_API_KEY_ENV
@@ -97,6 +97,4 @@ def insurance_pdf_path(config: AppConfig, doc_id: str) -> Path:
     allowed = set(iter_insurance_doc_ids())
     if doc_id not in allowed:
         raise ValueError(f"Insurance doc_id {doc_id!r} is outside allowed range 1-16")
-    if config.domain == "insurance" and config.domain_spec is not None:
-        return domain_pdf_path(config, doc_id)
     return config.raw_insurance_dir / f"{doc_id}.pdf"

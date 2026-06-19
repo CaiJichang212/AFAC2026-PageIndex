@@ -29,3 +29,27 @@ def test_question_loader_returns_only_insurance_a_questions_with_allowed_doc_ids
     assert all(q.doc_ids for q in questions)
     assert all(set(q.doc_ids) <= set(iter_insurance_doc_ids()) for q in questions)
     assert {q.answer_format for q in questions} <= {"mcq", "multi", "tf"}
+
+
+def test_default_app_config_resolves_insurance_paths():
+    cfg = AppConfig.default()
+
+    assert cfg.domain == "insurance"
+    assert cfg.split == "A"
+    assert cfg.questions_path.name == "insurance_questions.json"
+    assert cfg.raw_doc_dir.name == "insurance"
+    assert cfg.pageindex_workspace.name == "insurance_workspace"
+    assert cfg.pageindex_manifest_path.name == "insurance_manifest.json"
+    assert "task4_insurance/runs" in str(cfg.task_runs_root)
+
+
+def test_default_app_config_for_financial_reports_resolves_paths():
+    cfg = AppConfig.default(domain="financial_reports")
+
+    assert cfg.domain == "financial_reports"
+    assert cfg.split == "A"
+    assert cfg.questions_path.name == "financial_reports_questions.json"
+    assert cfg.raw_doc_dir.name == "financial_reports"
+    assert cfg.pageindex_workspace.name == "financial_reports_workspace"
+    assert cfg.pageindex_manifest_path.name == "financial_reports_manifest.json"
+    assert "task4_financial_reports/runs" in str(cfg.task_runs_root)
