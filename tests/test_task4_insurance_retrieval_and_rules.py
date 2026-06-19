@@ -705,3 +705,72 @@ def test_answer_question_triggers_self_check_when_rules_find_hard_conflict():
 
     assert result.answer == "AB"
     assert [stage for stage, _, _ in llm.calls] == ["answer", "self_check"]
+
+
+def test_build_query_plan_for_financial_reports_includes_core_finance_terms():
+    question = Question(
+        qid="fin_a_001",
+        domain="financial_reports",
+        split="A",
+        question="根据比亚迪连续两年的年度报告，下列关于公司经营业绩变化的描述中，哪些是准确的？",
+        options={
+            "A": "2025 年营业收入较 2024 年实现增长",
+            "B": "2025 年归属于上市公司股东的净利润出现下滑",
+            "C": "2025 年经营活动产生的现金流量净额优于 2024 年",
+            "D": "2025 年研发投入占营业收入的比例较 2024 年有所下降",
+        },
+        answer_format="multi",
+        type="财务指标对比分析",
+        doc_ids=["annual_byd_2024_report", "annual_byd_2025_report"],
+    )
+
+    plan = build_query_plan(question)
+    full_terms = set(plan.global_terms)
+    for option in plan.option_queries.values():
+        full_terms.update(option.terms)
+
+    assert "营业收入" in full_terms
+    assert "归属于上市公司股东的净利润" in full_terms
+    assert "经营活动产生的现金流量净额" in full_terms
+    assert "研发投入" in full_terms
+
+
+def test_retrieve_evidence_uses_financial_default_per_doc_limit():
+    structure = []
+    pages_data = []
+    for page in range(1, 13):
+        title = f"page {page}"
+        if page == 5:
+            content = "主要会计数据和财务指标 营业收入 归属于上市公司股东的净利润"
+        elif page == 9:
+            content = "利润分配预案 现金分红 每10股派发"
+        else:
+            content = f"普通内容 {page}"
+        structure.append({
+            "title": title,
+            "node_id": str(page - 1).zfill(4),
+            "start_index": page,
+            "end_index": page,
+            "summary": content,
+        })
+        pages_data.append({"page": page, "content": content})
+
+    index = FakeIndex({"annual_byd_2024_report": {"structure": structure, "pages": pages_data}})
+    question = Question(
+        qid="fin_a_001_synthetic",
+        domain="financial_reports",
+        split="A",
+        question="比亚迪 2024 年报的营业收入和经营活动产生的现金流量净额是多少？",
+        options={
+            "A": "营业收入 8000 亿，经营活动产生的现金流量净额 1500 亿",
+            "B": "其他",
+        },
+        answer_format="mcq",
+        type="财务指标",
+        doc_ids=["annual_byd_2024_report"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(_contains_page(s.pages, 5) for s in selections)
+    assert any(s.doc_id == "annual_byd_2024_report" for s in selections)

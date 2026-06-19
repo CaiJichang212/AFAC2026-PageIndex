@@ -50,6 +50,122 @@ RISK_TERMS = (
 
 
 @dataclass(frozen=True)
+class RetrievalProfile:
+    name: str
+    synonyms: dict[str, tuple[str, ...]]
+    important_terms: tuple[str, ...]
+    risk_terms: tuple[str, ...]
+    priority_terms: tuple[str, ...]
+    default_per_doc_limit: int
+
+
+INSURANCE_PROFILE = RetrievalProfile(
+    name="insurance",
+    synonyms=INSURANCE_SYNONYMS,
+    important_terms=tuple(INSURANCE_SYNONYMS),
+    risk_terms=RISK_TERMS,
+    priority_terms=tuple(),
+    default_per_doc_limit=4,
+)
+
+FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
+    name="financial_reports",
+    synonyms={
+        "营业收入": ("营业收入", "营业总收入"),
+        "归母净利润": ("归母净利润", "归属于上市公司股东的净利润"),
+        "经营活动现金流": ("经营活动现金流", "经营活动产生的现金流量净额"),
+        "研发投入": ("研发投入", "研发费用"),
+        "研发占比": (
+            "研发投入占营业收入比例",
+            "研发费用占营业收入比例",
+            "研发投入占营业收入的比例",
+        ),
+        "现金分红": ("现金分红", "每10股派发", "利润分配预案", "分红占净利润比例"),
+        "股份回购": ("股份回购", "回购股份"),
+        "比亚迪": ("比亚迪",),
+        "宁德时代": ("宁德时代",),
+        "中国建筑": ("中国建筑",),
+        "美的集团": ("美的集团",),
+        "中国移动": ("中国移动",),
+        "招商银行": ("招商银行",),
+    },
+    important_terms=(
+        "营业收入",
+        "营业总收入",
+        "归母净利润",
+        "归属于上市公司股东的净利润",
+        "经营活动产生的现金流量净额",
+        "研发投入",
+        "研发费用",
+        "现金分红",
+        "每10股派发",
+        "利润分配预案",
+        "分红占净利润比例",
+        "股份回购",
+        "主要会计数据和财务指标",
+        "现金流量表",
+        "合并现金流量表",
+        "利润分配",
+        "比亚迪",
+        "宁德时代",
+        "中国建筑",
+        "美的集团",
+        "中国移动",
+        "招商银行",
+    ),
+    risk_terms=(
+        "营业收入",
+        "营业总收入",
+        "归属于上市公司股东的净利润",
+        "归母净利润",
+        "经营活动产生的现金流量净额",
+        "研发投入",
+        "研发费用",
+        "现金分红",
+        "利润分配预案",
+        "股份回购",
+        "主要会计数据和财务指标",
+        "同比",
+        "同比增长",
+        "增长",
+        "下降",
+    ),
+    priority_terms=(
+        "营业收入",
+        "营业总收入",
+        "归属于上市公司股东的净利润",
+        "归母净利润",
+        "经营活动产生的现金流量净额",
+        "研发投入",
+        "研发费用",
+        "现金分红",
+        "每10股派发",
+        "利润分配预案",
+        "分红占净利润比例",
+        "股份回购",
+        "主要会计数据和财务指标",
+        "现金流量表",
+        "合并现金流量表",
+        "利润分配",
+    ),
+    default_per_doc_limit=6,
+)
+
+
+_PROFILES: dict[str, RetrievalProfile] = {
+    "insurance": INSURANCE_PROFILE,
+    "financial_reports": FINANCIAL_REPORTS_PROFILE,
+}
+
+
+def _retrieval_profile(domain: str) -> RetrievalProfile:
+    profile = _PROFILES.get(domain)
+    if profile is None:
+        raise ValueError(f"Unsupported retrieval domain: {domain!r}")
+    return profile
+
+
+@dataclass(frozen=True)
 class PageRecord:
     doc_id: str
     page: int
@@ -132,7 +248,10 @@ class StructureIndex(Protocol):
         ...
 
 
-def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limit: int = 4) -> list[RetrievalSelection]:
+def retrieve_evidence(question: Question, index: StructureIndex, *, per_doc_limit: int | None = None) -> list[RetrievalSelection]:
+    profile = _retrieval_profile(question.domain)
+    if per_doc_limit is None:
+        per_doc_limit = profile.default_per_doc_limit
     term_groups = build_term_groups(question)
     focus_terms = build_focus_terms(question)
     query_plan = build_query_plan(question)
@@ -286,6 +405,7 @@ def expand_page_window(pages: list[int], *, page_count: int, radius: int = 1) ->
 
 
 def build_term_groups(question: Question) -> list[tuple[str, ...]]:
+    profile = _retrieval_profile(question.domain)
     groups: list[tuple[str, ...]] = []
     seen: set[tuple[str, ...]] = set()
 
@@ -302,14 +422,14 @@ def build_term_groups(question: Question) -> list[tuple[str, ...]]:
                 seen.add(group)
                 groups.append(group)
 
-        for term in IMPORTANT_TERMS:
+        for term in profile.important_terms:
             if term in text:
-                group = INSURANCE_SYNONYMS[term]
+                group = profile.synonyms.get(term, (term,))
                 if group not in seen:
                     seen.add(group)
                     groups.append(group)
 
-    if "个人账户价值" in question.question and "退保费用" in question.question:
+    if question.domain == "insurance" and "个人账户价值" in question.question and "退保费用" in question.question:
         formula_group = ("现金价值", "个人账户价值", "退保费用")
         if formula_group not in seen:
             seen.add(formula_group)
@@ -395,40 +515,78 @@ def _compact_pages(pages: list[int]) -> str:
 
 
 def build_query_plan(question: Question) -> QueryPlan:
+    profile = _retrieval_profile(question.domain)
     question_text = question.question + "".join(question.options.values())
     global_terms = _dedupe_terms(
         [
             *build_focus_terms(question),
-            *_extract_key_terms(question.question),
-            *[term for term in RISK_TERMS if term in question_text],
+            *_extract_key_terms(question.question, profile),
+            *[term for term in profile.risk_terms if term in question_text],
+            *[term for term in profile.priority_terms if term in question_text],
         ]
     )
     option_queries = {
         option_id: OptionQuery(
             option_id=option_id,
             text=option_text,
-            terms=tuple(_dedupe_terms([*_extract_product_names(option_text), *_extract_key_terms(option_text), *global_terms])),
+            terms=tuple(_dedupe_terms([*_extract_product_names(option_text), *_extract_key_terms(option_text, profile), *global_terms])),
         )
         for option_id, option_text in question.options.items()
     }
-    risk_terms = _dedupe_terms([term for term in RISK_TERMS if term in question_text])
-    if "免责" in question_text:
+    risk_terms = _dedupe_terms([term for term in profile.risk_terms if term in question_text])
+    if question.domain == "insurance" and "免责" in question_text:
         risk_terms = _dedupe_terms([*risk_terms, "责任免除"])
     return QueryPlan(global_terms=tuple(global_terms), option_queries=option_queries, risk_terms=tuple(risk_terms))
 
 
-def _extract_key_terms(text: str) -> list[str]:
+def _extract_key_terms(text: str, profile: RetrievalProfile) -> list[str]:
     terms: list[str] = []
-    for term in RISK_TERMS:
+    for term in profile.risk_terms:
         if term in text:
             terms.append(term)
-    for value in re.findall(r"\d+(?:\.\d+)?%?|\d+(?:\.\d+)?万(?:元)?|\d+年|\d+日", text):
+    for value in re.findall(r"\d+(?:\.\d+)?%?|\d+(?:\.\d+)?万(?:元)?|\d+亿(?:元)?|\d+年|\d+日", text):
         terms.append(value)
-    for chunk in re.split(r"[：:，,；;。、“”\"（）()]+", text):
-        chunk = chunk.strip()
-        if 2 <= len(chunk) <= 12 and re.search(r"[一-龥]", chunk):
-            if any(marker in chunk for marker in ("驾驶", "失能", "宽限", "中止", "自杀", "犹豫", "退还", "火灾", "水管", "门诊", "住院", "赔付", "补偿", "公式")):
-                terms.append(chunk)
+    if profile.name == "financial_reports":
+        finance_markers = (
+            "营收",
+            "收入",
+            "净利润",
+            "现金流",
+            "研发",
+            "分红",
+            "回购",
+            "同比",
+            "增长",
+            "下降",
+            "比例",
+        )
+        for chunk in re.split(r"[：:，,；;。、“”\"（）()]+", text):
+            chunk = chunk.strip()
+            if 2 <= len(chunk) <= 12 and re.search(r"[一-龥]", chunk):
+                if any(marker in chunk for marker in finance_markers):
+                    terms.append(chunk)
+    else:
+        insurance_markers = (
+            "驾驶",
+            "失能",
+            "宽限",
+            "中止",
+            "自杀",
+            "犹豫",
+            "退还",
+            "火灾",
+            "水管",
+            "门诊",
+            "住院",
+            "赔付",
+            "补偿",
+            "公式",
+        )
+        for chunk in re.split(r"[：:，,；;。、“”\"（）()]+", text):
+            chunk = chunk.strip()
+            if 2 <= len(chunk) <= 12 and re.search(r"[一-龥]", chunk):
+                if any(marker in chunk for marker in insurance_markers):
+                    terms.append(chunk)
     return _dedupe_terms(terms)
 
 
@@ -476,9 +634,6 @@ def _rule_boost(text: str, terms: list[str] | tuple[str, ...]) -> float:
     for term in terms:
         if term and term in text:
             boost += max(4.0, min(len(term), 8) * 8.0)
-    for term in RISK_TERMS:
-        if term in text and term in terms:
-            boost += 4.0
     return boost
 
 
