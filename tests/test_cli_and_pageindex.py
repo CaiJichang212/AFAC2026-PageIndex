@@ -487,6 +487,49 @@ def test_main_with_domain_flag_constructs_financial_config(monkeypatch):
     assert captured["raw_doc_dir"].endswith("financial_reports")
 
 
+def test_main_with_regulatory_flag_constructs_regulatory_config(monkeypatch):
+    captured = {}
+
+    def fake_run_questions(config, *, run_id, force_index, qids, limit):
+        captured["domain"] = config.domain
+        captured["split"] = config.split
+        captured["questions_path"] = str(config.questions_path)
+        captured["raw_doc_dir"] = str(config.raw_doc_dir)
+        captured["pageindex_workspace"] = str(config.pageindex_workspace)
+        captured["pageindex_manifest_path"] = str(config.pageindex_manifest_path)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_questions", fake_run_questions)
+    cli.main(["--domain", "regulatory", "run-a", "--limit", "1"])
+    assert captured["domain"] == "regulatory"
+    assert captured["split"] == "A"
+    assert captured["questions_path"].endswith("regulatory_questions.json")
+    assert captured["raw_doc_dir"].endswith("regulatory")
+    assert captured["pageindex_workspace"].endswith("regulatory_workspace")
+    assert captured["pageindex_manifest_path"].endswith("regulatory_manifest.json")
+
+
+def test_run_meta_includes_required_compliance_fields(tmp_path):
+    config = AppConfig.default(domain="regulatory")
+    run_dir = config.task_runs_root / "compliance_demo"
+    meta = cli._run_meta(config, run_dir, question_count=7)
+
+    required_fields = {
+        "model",
+        "base_url",
+        "api_key_env",
+        "domain",
+        "questions_path",
+        "raw_doc_dir",
+        "pageindex_manifest_path",
+    }
+    missing = required_fields - set(meta.keys())
+    assert not missing, f"missing fields in _run_meta: {missing}"
+    assert meta["domain"] == "regulatory"
+    assert meta["questions_path"].endswith("regulatory_questions.json")
+    assert meta["pageindex_manifest_path"].endswith("regulatory_manifest.json")
+
+
 def test_run_questions_sorts_financial_doc_ids_without_int(monkeypatch, tmp_path):
     config = AppConfig.default(domain="financial_reports")
     questions = [

@@ -15,7 +15,13 @@ from .question_loader import Question, load_questions
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Task4 PageIndex QA pipeline (insurance / financial_reports)")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Task4 PageIndex multi-domain QA pipeline. "
+            "Supported document sources: insurance, financial_reports, "
+            "financial_contracts, regulatory, research."
+        )
+    )
     parser.add_argument("--model", default=None, help="OpenAI-compatible model name; defaults to docs/模型配置.md")
     parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
     parser.add_argument("--api-key-env", default=None, help="Environment variable name for API key")
@@ -23,14 +29,24 @@ def main(argv: list[str] | None = None) -> int:
         "--domain",
         choices=supported_domains(),
         default="insurance",
-        help="Question domain to operate on (default: insurance)",
+        help=(
+            "Question domain to operate on (default: insurance). "
+            "Available: insurance, financial_reports, financial_contracts, "
+            "regulatory, research."
+        ),
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
-    prepare = subparsers.add_parser("prepare-index", help="Build or reuse PageIndex cache for the active domain")
-    prepare.add_argument("--force", action="store_true", help="Re-index all PDFs in the active domain")
+    prepare = subparsers.add_parser(
+        "prepare-index",
+        help="Build or reuse PageIndex cache for the active domain (any of the 5 supported document sources)",
+    )
+    prepare.add_argument("--force", action="store_true", help="Re-index all source documents in the active domain")
 
-    run_a = subparsers.add_parser("run-a", help="Answer all A-list questions for the active domain")
+    run_a = subparsers.add_parser(
+        "run-a",
+        help="Answer all A-list questions for the active domain (any of the 5 supported document sources)",
+    )
     run_a.add_argument("--run-id", default=None, help="Run directory name under the active domain's runs root")
     run_a.add_argument("--force-index", action="store_true", help="Re-index PDFs before answering")
     run_a.add_argument("--qids", nargs="+", default=None, help="Optional subset of question ids to run")
@@ -64,7 +80,18 @@ def _prepare_index(config: AppConfig, *, force: bool = False) -> int:
     started = time.perf_counter()
     manifest = adapter.prepare_index(force=force)
     elapsed = time.perf_counter() - started
-    print(json.dumps({"manifest": str(config.pageindex_manifest_path), "documents": len(manifest["documents"]), "seconds": elapsed}, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {
+                "domain": config.domain,
+                "manifest": str(config.pageindex_manifest_path),
+                "documents": len(manifest["documents"]),
+                "seconds": elapsed,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     return 0
 
 

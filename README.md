@@ -1,6 +1,6 @@
 # Task4 PageIndex Multi-Domain QA
 
-基于 [PageIndex](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/open_projects/PageIndex) 的 Task4 金融长文本 A 榜问答链路。当前支持两个领域：保险条款 (`insurance`) 与上市公司财务报表 (`financial_reports`)，共用同一套索引、检索、问答与审计框架。
+基于 [PageIndex](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/open_projects/PageIndex) 的 Task4 金融长文本 A 榜问答链路。当前支持五个领域：保险条款 (`insurance`)、上市公司财务报表 (`financial_reports`)、金融合同 (`financial_contracts`)、监管规章 (`regulatory`) 与研究报告 (`research`)，共用同一套索引、检索、问答与审计框架。
 
 ## 任务范围
 
@@ -12,6 +12,18 @@
   - 题目：`data/public_dataset_upload/questions/group_a/financial_reports_questions.json`
   - 文档：`data/public_dataset_upload/raw/financial_reports/*.PDF|*.pdf`（10 份年报）
   - 领域 / 榜单：`financial_reports` / `A`
+- 金融合同
+  - 题目：`data/public_dataset_upload/questions/group_a/financial_contracts_questions.json`
+  - 文档：`data/public_dataset_upload/raw/financial_contracts/*.pdf`
+  - 领域 / 榜单：`financial_contracts` / `A`
+- 监管规章
+  - 题目：`data/public_dataset_upload/questions/group_a/regulatory_questions.json`
+  - 文档：`data/public_dataset_upload/raw/regulatory/`（含 `html/`、`txt/` 等多源混合文档，按题目 `doc_ids` 解析）
+  - 领域 / 榜单：`regulatory` / `A`
+- 研究报告
+  - 题目：`data/public_dataset_upload/questions/group_a/research_questions.json`
+  - 文档：`data/public_dataset_upload/raw/research/*.pdf`
+  - 领域 / 榜单：`research` / `A`
 
 ## 项目设计思路
 
@@ -53,9 +65,16 @@ load_questions(config)
 ## 环境准备
 
 - Python `>=3.11`，`uv`，环境变量 `ARK_API_KEY`
-- 默认模型（详见 [模型配置.md](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/docs/%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE.md)）：
+- 默认开发模型（详见 [模型配置.md](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/docs/%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE.md)）：
   - `model=ark-code-latest`，`base_url=https://ark.cn-beijing.volces.com/api/coding/v3`
   - 可用 `TASK4_MODEL` / `TASK4_BASE_URL` / `TASK4_API_KEY_ENV` 覆盖
+- 正式提交（A 榜跑分）需切换到 Qwen 系列模型，环境变量示例：
+
+  ```bash
+  export TASK4_MODEL=qwen-plus
+  export TASK4_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+  export TASK4_API_KEY_ENV=DASHSCOPE_API_KEY
+  ```
 
 ```bash
 uv sync
@@ -96,6 +115,54 @@ uv run python -m task4_insurance.cli --domain financial_reports run-a --limit 3 
 uv run python -m task4_insurance.cli --domain financial_reports run-a --run-id financial_reports_a_full_ark
 ```
 
+### 金融合同
+
+```bash
+# 1) 构建 / 复用 PageIndex 索引
+uv run python -m task4_insurance.cli --domain financial_contracts prepare-index
+
+# 2) 单题调试
+uv run python -m task4_insurance.cli --domain financial_contracts inspect-question fc_a_001 --run-id fc_smoke_001
+
+# 3) 小批量回归（前 3 题）
+uv run python -m task4_insurance.cli --domain financial_contracts run-a --limit 3 --run-id fc_smoke_3
+
+# 4) 完整 A 榜
+uv run python -m task4_insurance.cli --domain financial_contracts run-a --run-id financial_contracts_a_full
+```
+
+### 监管规章
+
+```bash
+# 1) 构建 / 复用 PageIndex 索引（混合 html/txt 等多源文档）
+uv run python -m task4_insurance.cli --domain regulatory prepare-index
+
+# 2) 单题调试
+uv run python -m task4_insurance.cli --domain regulatory inspect-question reg_a_001 --run-id reg_smoke_001
+
+# 3) 小批量回归（前 3 题）
+uv run python -m task4_insurance.cli --domain regulatory run-a --limit 3 --run-id reg_smoke_3
+
+# 4) 完整 A 榜
+uv run python -m task4_insurance.cli --domain regulatory run-a --run-id regulatory_a_full
+```
+
+### 研究报告
+
+```bash
+# 1) 构建 / 复用 PageIndex 索引
+uv run python -m task4_insurance.cli --domain research prepare-index
+
+# 2) 单题调试
+uv run python -m task4_insurance.cli --domain research inspect-question res_a_001 --run-id res_smoke_001
+
+# 3) 小批量回归（前 3 题）
+uv run python -m task4_insurance.cli --domain research run-a --limit 3 --run-id res_smoke_3
+
+# 4) 完整 A 榜
+uv run python -m task4_insurance.cli --domain research run-a --run-id research_a_full
+```
+
 ### 公共参数
 
 全局参数（位于子命令前）：`--domain` / `--model` / `--base-url` / `--api-key-env`。
@@ -123,16 +190,53 @@ uv run python -m task4_insurance.cli --domain financial_reports run-a --qids fin
 - 财报：
   - `data/processed_data/pageindex/financial_reports_workspace/`
   - `data/processed_data/pageindex/financial_reports_manifest.json`
+- 金融合同：
+  - `data/processed_data/pageindex/financial_contracts_workspace/`
+  - `data/processed_data/pageindex/financial_contracts_manifest.json`
+- 监管规章：
+  - `data/processed_data/pageindex/regulatory_workspace/`
+  - `data/processed_data/pageindex/regulatory_manifest.json`
+- 研究报告：
+  - `data/processed_data/pageindex/research_workspace/`
+  - `data/processed_data/pageindex/research_manifest.json`
 
 答题结果按领域分目录：
 
 - 保险：`data/processed_data/task4_insurance/runs/<run_id>/`
 - 财报：`data/processed_data/task4_financial_reports/runs/<run_id>/`
+- 金融合同：`data/processed_data/task4_financial_contracts/runs/<run_id>/`
+- 监管规章：`data/processed_data/task4_regulatory/runs/<run_id>/`
+- 研究报告：`data/processed_data/task4_research/runs/<run_id>/`
 
 每个 run 目录下：
 
 - `answer.csv`（含 `summary` token 合计行）
 - `evidence.jsonl` / `usage.jsonl` / `errors.jsonl` / `timings.jsonl` / `run_meta.json`（含 `domain`、`split`、`raw_doc_dir` 等元数据）
+
+## Token 预算
+
+A 榜五个领域全部跑完的 token 总预算 `≤ 5,000,000`。每个 run 目录下 `answer.csv` 末尾的 `summary` 行会汇总该次 run 的 `total_tokens`，可逐个加和检查总预算：
+
+```bash
+python - <<'PY'
+import csv, glob
+total = 0
+for path in glob.glob("data/processed_data/task4_*/runs/*/answer.csv"):
+    with open(path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if row.get("qid") == "summary":
+                total += int(row.get("total_tokens") or 0)
+print("total_tokens:", total)
+PY
+```
+
+## 审计 Profile
+
+`audit_profile` 决定 [agent.py](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/src/task4_insurance/agent.py) 中 `audit_option_judgements` 的行为：
+
+- `insurance` 走全部硬规则（营运交通触发前提、医疗费用补偿不超额、负向保障一致性、白血病复发场景等），命中即触发 `self_check`。
+- `financial_reports` 仅做状态规范化，不主动推荐，也不应用保险硬规则。
+- `financial_contracts` / `regulatory` / `research` 均使用 `audit_profile=generic`：仅对模型输出做通用状态规范化（清洗格式、保留模型给出的状态），不应用任何领域硬规则，也不主动推荐答案。
 
 ## 测试
 
