@@ -298,3 +298,47 @@ def test_complete_json_uses_domain_from_payload(monkeypatch):
 
     system_text = captured["messages"][0]["content"]
     assert "年报" in system_text
+
+
+def test_system_prompt_returns_financial_contracts_prompt():
+    from task4_insurance.agent import _system_prompt
+    answer_prompt = _system_prompt("answer", "financial_contracts")
+    self_check_prompt = _system_prompt("self_check", "financial_contracts")
+    for keyword in ("发行人", "评级", "中介机构"):
+        assert keyword in answer_prompt
+    assert self_check_prompt
+    assert len(self_check_prompt) > 0
+
+
+def test_system_prompt_returns_regulatory_prompt():
+    from task4_insurance.agent import _system_prompt
+    answer_prompt = _system_prompt("answer", "regulatory")
+    self_check_prompt = _system_prompt("self_check", "regulatory")
+    for keyword in ("应当", "不得", "施行日期"):
+        assert keyword in answer_prompt
+    assert self_check_prompt
+    assert len(self_check_prompt) > 0
+
+
+def test_system_prompt_returns_research_prompt():
+    from task4_insurance.agent import _system_prompt
+    answer_prompt = _system_prompt("answer", "research")
+    self_check_prompt = _system_prompt("self_check", "research")
+    for keyword in ("年份", "单位", "复合增速"):
+        assert keyword in answer_prompt
+    assert self_check_prompt
+    assert len(self_check_prompt) > 0
+
+
+def test_system_prompt_repair_is_identical_across_five_domains():
+    from task4_insurance.agent import _system_prompt
+    domains = ["insurance", "financial_reports", "financial_contracts", "regulatory", "research"]
+    repairs = [_system_prompt("repair_answer", d) for d in domains]
+    assert len(set(repairs)) == 1
+    assert "答案格式修复器" in repairs[0]
+
+
+def test_system_prompt_rejects_unknown_domain():
+    from task4_insurance.agent import _system_prompt
+    with pytest.raises(ValueError):
+        _system_prompt("answer", "unknown")
