@@ -154,7 +154,7 @@ FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
         "主要会计数据和财务指标",
         "利润分配",
     ),
-    page_window_radius=1,
+    page_window_radius=2,
 )
 
 
