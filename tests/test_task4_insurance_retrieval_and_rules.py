@@ -774,10 +774,10 @@ def test_retrieve_evidence_uses_financial_default_per_doc_limit():
 
     assert any(_contains_page(s.pages, 5) for s in selections)
     assert any(s.doc_id == "annual_byd_2024_report" for s in selections)
-    # 默认 per_doc_limit=8（来自 DomainSpec.financial_reports），page 9 也应被命中
+    # 默认 per_doc_limit=7（来自 DomainSpec.financial_reports），page 9 也应被命中
     assert any(_contains_page(s.pages, 9) for s in selections)
 
-    # 把 per_doc_limit 显式调到 1，top1=page 5；财报 radius=2 时窗口为 3-7，
+    # 把 per_doc_limit 显式调到 1，top1=page 5；财报 radius=1 时窗口为 4-6，
     # 不应包含 9。
     limited = retrieve_evidence(question, index, per_doc_limit=1)
     assert not any(_contains_page(s.pages, 9) for s in limited)

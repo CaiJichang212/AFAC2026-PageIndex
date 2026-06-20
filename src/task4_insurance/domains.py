@@ -98,7 +98,7 @@ _DOMAIN_REGISTRY: Mapping[str, DomainSpec] = {
         doc_id_strategy="pdf_stem",
         retrieval_profile="financial_reports",
         audit_profile="financial_reports",
-        default_per_doc_limit=8,
+        default_per_doc_limit=7,
         summary_keywords=_FINANCIAL_REPORTS_SUMMARY_KEYWORDS,
     ),
 }
