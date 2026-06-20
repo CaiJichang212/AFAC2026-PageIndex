@@ -1018,3 +1018,154 @@ def test_retrieve_evidence_for_research_hits_market_size_page():
 
     assert any(s.doc_id == "pack2_text01" and _contains_page(s.pages, 2) for s in selections)
 
+
+def _generic_question(domain: str, answer_format: str, options: dict[str, str], *, doc_ids: list[str] | None = None) -> Question:
+    return Question(
+        qid=f"{domain}_a_gen",
+        domain=domain,
+        split="A",
+        question="generic audit test",
+        options=options,
+        answer_format=answer_format,
+        type="generic",
+        doc_ids=doc_ids or ["text01"],
+    )
+
+
+def test_generic_audit_for_financial_contracts_multi_recommends_true_letters():
+    question = _generic_question(
+        "financial_contracts",
+        "multi",
+        {"A": "a", "B": "b", "C": "c", "D": "d"},
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "unknown", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "C": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "D": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.recommended_answer == "AC"
+
+
+def test_generic_audit_for_regulatory_tf_multi_true_triggers_self_check():
+    question = _generic_question(
+        "regulatory",
+        "tf",
+        {"A": "a", "B": "b"},
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.needs_self_check is True
+    assert audit.recommended_answer == ""
+
+
+def test_generic_audit_for_research_mcq_single_true_recommends_letter():
+    question = _generic_question(
+        "research",
+        "mcq",
+        {"A": "a", "B": "b", "C": "c", "D": "d"},
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "C": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "D": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.recommended_answer == "A"
+
+
+def test_generic_audit_keeps_financial_reports_no_recommendation():
+    question = _generic_question(
+        "financial_reports",
+        "mcq",
+        {"A": "a", "B": "b", "C": "c", "D": "d"},
+        doc_ids=["annual_byd_2024_report"],
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "C": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "D": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.recommended_answer == ""
+    assert audit.issues == []
+
+
+def test_generic_audit_normalizes_invalid_status():
+    question = _generic_question(
+        "research",
+        "mcq",
+        {"A": "a", "B": "b"},
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "probably true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.final_statuses["A"] == "unknown"
+
+
+def test_generic_audit_flags_out_of_scope_support_ref():
+    question = _generic_question(
+        "regulatory",
+        "mcq",
+        {"A": "a", "B": "b"},
+        doc_ids=["csrc_0271"],
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {
+                "status": "true",
+                "support_refs": [{"doc_id": "csrc_9999", "pages": "1"}],
+                "missing_premises": [],
+                "calculation": "",
+            },
+            "B": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+    )
+
+    assert audit.needs_self_check is True
+    assert any(issue.code == "out_of_scope_evidence_ref" for issue in audit.issues)
+
+
+def test_generic_audit_flags_out_of_scope_top_level_evidence_refs():
+    question = _generic_question(
+        "research",
+        "mcq",
+        {"A": "a", "B": "b"},
+        doc_ids=["pack2_text01"],
+    )
+    audit = audit_option_judgements(
+        question,
+        {
+            "A": {"status": "true", "support_refs": [], "missing_premises": [], "calculation": ""},
+            "B": {"status": "false", "support_refs": [], "missing_premises": [], "calculation": ""},
+        },
+        evidence_refs=[{"doc_id": "foo", "pages": "1"}],
+    )
+
+    assert audit.needs_self_check is True
+    assert any(issue.code == "out_of_scope_evidence_ref" for issue in audit.issues)
+

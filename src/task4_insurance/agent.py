@@ -142,7 +142,12 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
     usage += answer_usage
     model_calls.append(_model_call("answer", getattr(llm, "model_name", ""), answer_usage, raw_answer))
     option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question, fallback_answer=str(answer_raw.get("answer", "")))
-    audit = audit_option_judgements(question, option_judgements)
+    audit = audit_option_judgements(
+        question,
+        option_judgements,
+        evidence_refs=answer_raw.get("evidence_refs", []),
+        model_answer=str(answer_raw.get("answer", "")),
+    )
 
     if audit.needs_self_check:
         self_check_payload = {
@@ -157,7 +162,12 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         answer_raw = checked_raw
         raw_answer = raw_checked
         option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question, fallback_answer=str(answer_raw.get("answer", "")))
-        audit = audit_option_judgements(question, option_judgements)
+        audit = audit_option_judgements(
+            question,
+            option_judgements,
+            evidence_refs=answer_raw.get("evidence_refs", []),
+            model_answer=str(answer_raw.get("answer", "")),
+        )
 
     try:
         answer = _finalize_answer(question, answer_raw, audit)
@@ -170,16 +180,28 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         answer_raw = repaired_raw
         raw_answer = raw_repair
         option_judgements = _normalize_option_judgements(repaired_raw.get("option_judgements", {}), question, fallback_answer=str(repaired_raw.get("answer", "")))
-        audit = audit_option_judgements(question, option_judgements)
+        audit = audit_option_judgements(
+            question,
+            option_judgements,
+            evidence_refs=answer_raw.get("evidence_refs", []),
+            model_answer=str(answer_raw.get("answer", "")),
+        )
         answer = _finalize_answer(question, repaired_raw, audit)
 
+    allowed_doc_ids = set(question.doc_ids)
+    raw_evidence_refs = answer_raw.get("evidence_refs", [])
+    filtered_evidence_refs = [
+        ref
+        for ref in raw_evidence_refs
+        if isinstance(ref, dict) and str(ref.get("doc_id", "")) in allowed_doc_ids
+    ]
     evidence = {
         "question": _question_payload(question),
         "page_selections": selections,
         "retrieval_reasons": [selection.reason for selection in selections],
         "pages": pages,
         "option_judgements": option_judgements,
-        "evidence_refs": answer_raw.get("evidence_refs", []),
+        "evidence_refs": filtered_evidence_refs,
         "calculation": answer_raw.get("calculation", ""),
         "confidence": answer_raw.get("confidence", ""),
         "rule_issues": [issue.__dict__ for issue in audit.issues],

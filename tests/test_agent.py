@@ -342,3 +342,46 @@ def test_system_prompt_rejects_unknown_domain():
     from task4_insurance.agent import _system_prompt
     with pytest.raises(ValueError):
         _system_prompt("answer", "unknown")
+
+
+class _EvidenceFilterLLM:
+    def __init__(self):
+        self.calls = []
+
+    def complete_json(self, stage, qid, payload):
+        self.calls.append((stage, qid, payload))
+        if stage == "answer":
+            return (
+                {
+                    "answer": "B",
+                    "option_judgements": {"A": {"status": "false"}, "B": {"status": "true"}},
+                    "evidence_refs": [
+                        {"doc_id": "1", "pages": "1"},
+                        {"doc_id": "99", "pages": "2"},
+                    ],
+                    "calculation": "",
+                    "confidence": "high",
+                },
+                {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                {"raw": "{}"},
+            )
+        raise AssertionError(stage)
+
+
+def test_answer_question_filters_out_of_scope_evidence_refs_in_final_evidence():
+    question = Question(
+        qid="ins_a_001",
+        domain="insurance",
+        split="A",
+        question="mock question",
+        options={"A": "wrong", "B": "right"},
+        answer_format="mcq",
+        type="mock",
+        doc_ids=["1"],
+    )
+    index = FakeIndex()
+    llm = _EvidenceFilterLLM()
+
+    result = answer_question(question, index, llm)
+
+    assert all(ref["doc_id"] == "1" for ref in result.evidence["evidence_refs"])

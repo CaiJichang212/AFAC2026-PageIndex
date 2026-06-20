@@ -11,6 +11,8 @@ TRUE_STATUS = "true"
 FALSE_STATUS = "false"
 UNKNOWN_STATUS = "unknown"
 
+LEGAL_ANSWER_RE = re.compile(r"[A-D]")
+
 TRANSPORT_TRIGGER_TERMS = ("营运交通工具", "有效客票", "交通工具内")
 PRODUCT_DOC_HINTS = (
     ("平安智盈金生", "1"),
@@ -45,11 +47,35 @@ class RuleAuditResult:
     recommended_answer: str
 
 
-def audit_option_judgements(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
+def audit_option_judgements(
+    question: Question,
+    option_judgements: dict[str, Any],
+    *,
+    evidence_refs: list[dict[str, Any]] | None = None,
+    model_answer: str | None = None,
+) -> RuleAuditResult:
+    if question.domain == "insurance":
+        return _audit_insurance(question, option_judgements)
     if question.domain == "financial_reports":
-        return _audit_without_domain_rules(question, option_judgements)
-    if question.domain != "insurance":
-        raise ValueError(f"Unsupported domain for audit: {question.domain!r}")
+        return _audit_generic_status_consistency(
+            question,
+            option_judgements,
+            evidence_refs=evidence_refs or [],
+            recommend_from_status=False,
+            model_answer=model_answer,
+        )
+    if question.domain in {"financial_contracts", "regulatory", "research"}:
+        return _audit_generic_status_consistency(
+            question,
+            option_judgements,
+            evidence_refs=evidence_refs or [],
+            recommend_from_status=True,
+            model_answer=model_answer,
+        )
+    raise ValueError(f"Unsupported domain for audit: {question.domain!r}")
+
+
+def _audit_insurance(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
     normalized = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
     issues: list[RuleIssue] = []
     needs_self_check = False
@@ -83,13 +109,108 @@ def audit_option_judgements(question: Question, option_judgements: dict[str, Any
     )
 
 
-def _audit_without_domain_rules(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
+def _audit_generic_status_consistency(
+    question: Question,
+    option_judgements: dict[str, Any],
+    *,
+    evidence_refs: list[dict[str, Any]],
+    recommend_from_status: bool,
+    model_answer: str | None = None,
+) -> RuleAuditResult:
     normalized = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
+    issues: list[RuleIssue] = []
+    needs_self_check = False
+    allowed_doc_ids = {str(doc_id) for doc_id in question.doc_ids}
+
+    for letter in question.options:
+        judgement = option_judgements.get(letter, {})
+        if not isinstance(judgement, dict):
+            continue
+        refs = judgement.get("support_refs", [])
+        if not isinstance(refs, list):
+            continue
+        out_of_scope = sorted(
+            {
+                str(ref.get("doc_id", ""))
+                for ref in refs
+                if isinstance(ref, dict) and str(ref.get("doc_id", "")) and str(ref.get("doc_id", "")) not in allowed_doc_ids
+            }
+        )
+        if out_of_scope:
+            issues.append(
+                RuleIssue(
+                    code="out_of_scope_evidence_ref",
+                    message=f"选项 {letter} 的 support_refs 引用了题外 doc_id：{out_of_scope}",
+                    option_ids=[letter],
+                )
+            )
+            needs_self_check = True
+
+    top_level_out_of_scope = sorted(
+        {
+            str(ref.get("doc_id", ""))
+            for ref in evidence_refs
+            if isinstance(ref, dict) and str(ref.get("doc_id", "")) and str(ref.get("doc_id", "")) not in allowed_doc_ids
+        }
+    )
+    if top_level_out_of_scope:
+        issues.append(
+            RuleIssue(
+                code="out_of_scope_evidence_ref",
+                message=f"顶层 evidence_refs 引用了题外 doc_id：{top_level_out_of_scope}",
+            )
+        )
+        needs_self_check = True
+
+    true_letters = sorted(letter for letter, status in normalized.items() if status == TRUE_STATUS)
+    false_letters = {letter for letter, status in normalized.items() if status == FALSE_STATUS}
+
+    if model_answer is not None and recommend_from_status:
+        model_letters = set(LEGAL_ANSWER_RE.findall((model_answer or "").upper()))
+        if question.answer_format in {"mcq", "tf"}:
+            picked = next(iter(model_letters), None)
+            if picked and picked in false_letters:
+                issues.append(
+                    RuleIssue(
+                        code="answer_status_conflict",
+                        message=f"模型选择 {picked}，但该选项 status=false。",
+                        option_ids=[picked],
+                    )
+                )
+                needs_self_check = True
+        elif question.answer_format == "multi":
+            missing_true = [letter for letter in true_letters if letter not in model_letters]
+            included_false = sorted(letter for letter in model_letters if letter in false_letters)
+            if missing_true or included_false:
+                issues.append(
+                    RuleIssue(
+                        code="answer_status_conflict",
+                        message=(
+                            "模型 multi 答案与 status 不一致："
+                            f"漏 true={missing_true}，含 false={included_false}。"
+                        ),
+                        option_ids=missing_true + included_false,
+                    )
+                )
+                needs_self_check = True
+
+    recommended = ""
+    if recommend_from_status:
+        if question.answer_format == "multi":
+            if true_letters:
+                recommended = "".join(true_letters)
+        elif question.answer_format in {"mcq", "tf"}:
+            if len(true_letters) == 1:
+                recommended = true_letters[0]
+            elif len(true_letters) > 1:
+                needs_self_check = True
+                recommended = ""
+
     return RuleAuditResult(
         final_statuses=normalized,
-        issues=[],
-        needs_self_check=False,
-        recommended_answer="",
+        issues=issues,
+        needs_self_check=needs_self_check,
+        recommended_answer=recommended,
     )
 
 
