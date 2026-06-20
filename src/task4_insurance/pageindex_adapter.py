@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-import pymupdf
-
 from .config import AppConfig
 from .domains import domain_pdf_path, iter_domain_doc_ids
 from .agent import RetrievalGuard
+from .document_sources import (
+    DocumentSource,
+    parse_document,
+    _detect_repeated_header_lines,
+    _page_title,
+)
 
 
 class PageIndexAdapter:
@@ -108,32 +111,13 @@ class PageIndexAdapter:
         return doc_id
 
     def _build_lightweight_pdf_doc(self, source_path: Path) -> dict[str, Any]:
-        pages = _extract_pdf_pages(source_path)
-        page_texts = [page["content"] for page in pages]
-        summary_keywords = self.config.domain_spec.summary_keywords
-        repeated_header_lines = _detect_repeated_header_lines(page_texts)
-        structure = []
-        for page_num, page_text in enumerate(page_texts, start=1):
-            title = _page_title(page_text, page_num, skip_lines=repeated_header_lines)
-            summary = _page_summary(page_text, summary_keywords)
-            structure.append(
-                {
-                    "title": title,
-                    "node_id": str(page_num - 1).zfill(4),
-                    "start_index": page_num,
-                    "end_index": page_num,
-                    "summary": summary,
-                }
-            )
-        return {
-            "type": "pdf",
-            "path": str(source_path),
-            "doc_name": source_path.name,
-            "doc_description": "",
-            "page_count": len(page_texts),
-            "pages": pages,
-            "structure": structure,
-        }
+        """Compatibility wrapper around :func:`parse_document` for PDF sources."""
+        source = DocumentSource(
+            doc_id=Path(source_path).stem,
+            path=Path(source_path),
+            source_type="pdf",
+        )
+        return parse_document(source, self.config.domain_spec.summary_keywords)
 
 
 class QuestionScopedPageIndex:
@@ -166,107 +150,12 @@ def _normalize_doc_ids(config: AppConfig, doc_ids: list[str] | tuple[str, ...] |
     return normalized
 
 
-def _extract_pdf_pages(source_path: Path) -> list[dict[str, Any]]:
-    doc = pymupdf.open(str(source_path))
-    try:
-        return [{"page": index + 1, "content": (page.get_text() or "").strip()} for index, page in enumerate(doc)]
-    finally:
-        doc.close()
-
-
-def _page_title(page_text: str, page_num: int, *, skip_lines: frozenset[str] | None = None) -> str:
-    skip_lines = skip_lines or frozenset()
-    fallback: str | None = None
-    for line in page_text.splitlines():
-        normalized = _normalize_text(line)
-        if not normalized:
-            continue
-        if normalized in skip_lines:
-            continue
-        # Prefer the first content line that contains Chinese characters; fall
-        # back to the first non-empty / non-skip line (e.g. for English pages
-        # or table-only pages).
-        if re.search(r"[一-龥]", normalized):
-            return normalized[:80]
-        if fallback is None:
-            fallback = normalized
-    if fallback is not None:
-        return fallback[:80]
-    return f"Page {page_num}"
-
-
-def _detect_repeated_header_lines(
-    page_texts: list[str],
-    *,
-    min_occurrence_ratio: float = 0.4,
-    min_pages: int = 5,
-) -> frozenset[str]:
-    """Detect header/footer lines that appear as the first non-empty line on many pages.
-
-    For long PDFs (e.g. financial annual reports) the same page header repeats
-    on every page, swallowing the title slot and giving every page the same
-    structure summary anchor. This helper identifies those repeated first
-    lines so callers can skip them when picking a real title.
-    """
-    if len(page_texts) < min_pages:
-        return frozenset()
-    counts: dict[str, int] = {}
-    for text in page_texts:
-        for line in text.splitlines():
-            normalized = _normalize_text(line)
-            if not normalized:
-                continue
-            if not _is_header_candidate(normalized):
-                break
-            counts[normalized] = counts.get(normalized, 0) + 1
-            break
-    threshold = max(min_pages, int(len(page_texts) * min_occurrence_ratio))
-    return frozenset(line for line, occurrences in counts.items() if occurrences >= threshold)
-
-
-def _is_header_candidate(line: str) -> bool:
-    if len(line) > 60:
-        return False
-    if not re.search(r"[一-龥]", line):
-        return False
-    return True
-
-
-def _page_summary(page_text: str, keywords: tuple[str, ...]) -> str:
-    lines = [_normalize_text(line) for line in page_text.splitlines()]
-    lines = [line for line in lines if line]
-    if not lines:
-        return ""
-
-    fragments: list[str] = []
-    seen: set[str] = set()
-
-    def add_fragment(fragment: str) -> None:
-        if not fragment or fragment in seen:
-            return
-        seen.add(fragment)
-        fragments.append(fragment)
-
-    for line in lines[:3]:
-        add_fragment(line[:120])
-
-    for line in lines:
-        if _looks_important(line, keywords):
-            add_fragment(line[:160])
-        if len(" | ".join(fragments)) >= 420:
-            break
-
-    summary = " | ".join(fragments)
-    return summary[:480]
-
-
-def _normalize_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _looks_important(line: str, keywords: tuple[str, ...]) -> bool:
-    if any(keyword in line for keyword in keywords):
-        return True
-    if any(token in line for token in ("=", "%", "比例", "公式")):
-        return True
-    return bool(re.search(r"\d", line) and any(token in line for token in ("元", "万", "年", "%")))
+# Re-export helpers from document_sources so legacy tests/callers can keep
+# importing them from this module. The actual implementations live in
+# document_sources.py after the multidomain migration.
+__all__ = [
+    "PageIndexAdapter",
+    "QuestionScopedPageIndex",
+    "_detect_repeated_header_lines",
+    "_page_title",
+]
