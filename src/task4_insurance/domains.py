@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Mapping, Protocol, TYPE_CHECKING
@@ -17,9 +18,9 @@ class DomainSpec:
     run_subdir: str
     pageindex_workspace_name: str
     pageindex_manifest_name: str
-    doc_id_strategy: str          # "insurance_range" or "pdf_stem"
-    retrieval_profile: str        # "insurance" or "financial_reports"
-    audit_profile: str            # "insurance" or "financial_reports"
+    doc_id_strategy: str          # "insurance_range" / "pdf_stem" / "question_referenced_mixed"
+    retrieval_profile: str        # e.g. "insurance", "financial_reports", ...
+    audit_profile: str            # e.g. "insurance", "financial_reports", "generic"
     default_per_doc_limit: int
     summary_keywords: tuple[str, ...]
 
@@ -28,6 +29,8 @@ class DomainConfig(Protocol):
     domain: str
     raw_doc_dir: Path
     domain_spec: DomainSpec
+    questions_path: Path
+    split: str
 
 
 _INSURANCE_SUMMARY_KEYWORDS: tuple[str, ...] = (
@@ -72,6 +75,54 @@ _FINANCIAL_REPORTS_SUMMARY_KEYWORDS: tuple[str, ...] = (
 )
 
 
+_FINANCIAL_CONTRACTS_SUMMARY_KEYWORDS: tuple[str, ...] = (
+    "合同",
+    "协议",
+    "甲方",
+    "乙方",
+    "标的",
+    "金额",
+    "利率",
+    "期限",
+    "违约",
+    "争议解决",
+    "保证金",
+    "担保",
+)
+
+
+_REGULATORY_SUMMARY_KEYWORDS: tuple[str, ...] = (
+    "中华人民共和国",
+    "中国人民银行",
+    "国家金融监督管理总局",
+    "中国证券监督管理委员会",
+    "管理办法",
+    "实施细则",
+    "反洗钱",
+    "受益所有人",
+    "尽职调查",
+    "数据安全",
+    "客户身份",
+    "处罚",
+)
+
+
+_RESEARCH_SUMMARY_KEYWORDS: tuple[str, ...] = (
+    "投资评级",
+    "目标价",
+    "盈利预测",
+    "营业收入",
+    "归母净利润",
+    "毛利率",
+    "PE",
+    "EPS",
+    "风险提示",
+    "覆盖",
+    "买入",
+    "增持",
+)
+
+
 _DOMAIN_REGISTRY: Mapping[str, DomainSpec] = {
     "insurance": DomainSpec(
         name="insurance",
@@ -101,10 +152,58 @@ _DOMAIN_REGISTRY: Mapping[str, DomainSpec] = {
         default_per_doc_limit=6,
         summary_keywords=_FINANCIAL_REPORTS_SUMMARY_KEYWORDS,
     ),
+    "financial_contracts": DomainSpec(
+        name="financial_contracts",
+        split="A",
+        questions_filename="financial_contracts_questions.json",
+        raw_subdir="financial_contracts",
+        run_subdir="task4_financial_contracts/runs",
+        pageindex_workspace_name="financial_contracts_workspace",
+        pageindex_manifest_name="financial_contracts_manifest.json",
+        doc_id_strategy="pdf_stem",
+        retrieval_profile="financial_contracts",
+        audit_profile="generic",
+        default_per_doc_limit=5,
+        summary_keywords=_FINANCIAL_CONTRACTS_SUMMARY_KEYWORDS,
+    ),
+    "regulatory": DomainSpec(
+        name="regulatory",
+        split="A",
+        questions_filename="regulatory_questions.json",
+        raw_subdir="regulatory",
+        run_subdir="task4_regulatory/runs",
+        pageindex_workspace_name="regulatory_workspace",
+        pageindex_manifest_name="regulatory_manifest.json",
+        doc_id_strategy="question_referenced_mixed",
+        retrieval_profile="regulatory",
+        audit_profile="generic",
+        default_per_doc_limit=5,
+        summary_keywords=_REGULATORY_SUMMARY_KEYWORDS,
+    ),
+    "research": DomainSpec(
+        name="research",
+        split="A",
+        questions_filename="research_questions.json",
+        raw_subdir="research",
+        run_subdir="task4_research/runs",
+        pageindex_workspace_name="research_workspace",
+        pageindex_manifest_name="research_manifest.json",
+        doc_id_strategy="pdf_stem",
+        retrieval_profile="research",
+        audit_profile="generic",
+        default_per_doc_limit=6,
+        summary_keywords=_RESEARCH_SUMMARY_KEYWORDS,
+    ),
 }
 
 
-SUPPORTED_DOMAIN_NAMES: tuple[str, ...] = ("insurance", "financial_reports")
+SUPPORTED_DOMAIN_NAMES: tuple[str, ...] = (
+    "insurance",
+    "financial_reports",
+    "financial_contracts",
+    "regulatory",
+    "research",
+)
 
 
 def supported_domains() -> tuple[str, ...]:
@@ -149,6 +248,40 @@ def iter_domain_doc_ids(config: "DomainConfig") -> Iterator[str]:
             stems[stem] = path
         for stem in sorted(stems):
             yield stem
+        return
+    if strategy == "question_referenced_mixed":
+        # Lazy import to avoid a circular dependency: document_sources is
+        # designed not to import this module at import time.
+        from . import document_sources
+
+        raw_questions = json.loads(
+            config.questions_path.read_text(encoding="utf-8")
+        )
+        if not isinstance(raw_questions, list):
+            raise ValueError(
+                f"Question file must contain a list: {config.questions_path}"
+            )
+
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for item in raw_questions:
+            if (
+                str(item.get("domain", "")) != config.domain
+                or str(item.get("split", "")) != config.split
+            ):
+                continue
+            for doc_id in item.get("doc_ids", []):
+                doc_id_str = str(doc_id)
+                if doc_id_str in seen:
+                    continue
+                seen.add(doc_id_str)
+                ordered.append(doc_id_str)
+
+        for doc_id in sorted(ordered):
+            # Validate that each doc_id can be resolved against the raw
+            # corpus; resolve_document_source raises ValueError otherwise.
+            document_sources.resolve_document_source(config, doc_id)
+            yield doc_id
         return
     raise ValueError(
         f"Unknown doc_id_strategy {strategy!r} for domain {config.domain_spec.name!r}"

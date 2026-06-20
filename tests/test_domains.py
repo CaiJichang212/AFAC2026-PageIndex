@@ -38,8 +38,87 @@ EXPECTED_FINANCIAL_DOC_IDS = [
 ]
 
 
-def test_supported_domains_lists_insurance_and_financial_reports():
-    assert supported_domains() == ("insurance", "financial_reports")
+def test_supported_domains_lists_five_domains():
+    assert supported_domains() == (
+        "insurance",
+        "financial_reports",
+        "financial_contracts",
+        "regulatory",
+        "research",
+    )
+
+
+def test_default_app_config_for_financial_contracts_paths():
+    cfg = AppConfig.default(domain="financial_contracts")
+
+    assert cfg.domain == "financial_contracts"
+    assert cfg.split == "A"
+    assert cfg.questions_path.name == "financial_contracts_questions.json"
+    assert cfg.raw_doc_dir is not None
+    assert cfg.raw_doc_dir.parent.name == "raw"
+    assert cfg.raw_doc_dir.name == "financial_contracts"
+    assert cfg.pageindex_workspace.name == "financial_contracts_workspace"
+    assert cfg.pageindex_manifest_path.name == "financial_contracts_manifest.json"
+    assert "task4_financial_contracts/runs" in cfg.task_runs_root.as_posix()
+
+
+def test_default_app_config_for_regulatory_paths():
+    cfg = AppConfig.default(domain="regulatory")
+
+    assert cfg.domain == "regulatory"
+    assert cfg.split == "A"
+    assert cfg.questions_path.name == "regulatory_questions.json"
+    assert cfg.raw_doc_dir is not None
+    assert cfg.raw_doc_dir.parent.name == "raw"
+    assert cfg.raw_doc_dir.name == "regulatory"
+    assert cfg.pageindex_workspace.name == "regulatory_workspace"
+    assert cfg.pageindex_manifest_path.name == "regulatory_manifest.json"
+    assert "task4_regulatory/runs" in cfg.task_runs_root.as_posix()
+
+
+def test_default_app_config_for_research_paths():
+    cfg = AppConfig.default(domain="research")
+
+    assert cfg.domain == "research"
+    assert cfg.split == "A"
+    assert cfg.questions_path.name == "research_questions.json"
+    assert cfg.raw_doc_dir is not None
+    assert cfg.raw_doc_dir.parent.name == "raw"
+    assert cfg.raw_doc_dir.name == "research"
+    assert cfg.pageindex_workspace.name == "research_workspace"
+    assert cfg.pageindex_manifest_path.name == "research_manifest.json"
+    assert "task4_research/runs" in cfg.task_runs_root.as_posix()
+
+
+def test_iter_domain_doc_ids_for_financial_contracts_returns_text01_to_text14():
+    cfg = AppConfig.default(domain="financial_contracts")
+
+    doc_ids = list(iter_domain_doc_ids(cfg))
+
+    assert len(doc_ids) == 14
+    assert "text01" in doc_ids
+    assert "text14" in doc_ids
+
+
+def test_iter_domain_doc_ids_for_research_returns_pack2_text01_to_pack2_text20():
+    cfg = AppConfig.default(domain="research")
+
+    doc_ids = list(iter_domain_doc_ids(cfg))
+
+    assert len(doc_ids) == 20
+    assert "pack2_text01" in doc_ids
+    assert "pack2_text20" in doc_ids
+
+
+def test_iter_domain_doc_ids_for_regulatory_returns_15_question_referenced_mixed():
+    cfg = AppConfig.default(domain="regulatory")
+
+    doc_ids = list(iter_domain_doc_ids(cfg))
+
+    assert len(doc_ids) == 15
+    assert "strict_v3_017_中华人民共和国反洗钱法" in doc_ids
+    assert "csrc_0271" in doc_ids
+    assert "csrc_0009_att1" in doc_ids
 
 
 def test_default_app_config_uses_insurance_paths():

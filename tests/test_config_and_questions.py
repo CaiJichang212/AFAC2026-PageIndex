@@ -88,3 +88,18 @@ def test_load_insurance_questions_rejects_non_insurance_config():
 
     with pytest.raises(ValueError, match="insurance"):
         load_insurance_questions(cfg)
+
+
+@pytest.mark.parametrize("domain,first_qid", [
+    ("financial_contracts", "fc_a_001"),
+    ("regulatory", "reg_a_001"),
+    ("research", "res_a_001"),
+])
+def test_load_questions_for_new_domains_returns_20_a_questions(domain, first_qid):
+    cfg = AppConfig.default(domain=domain)
+    questions = load_questions(cfg)
+    assert len(questions) == 20
+    assert questions[0].qid == first_qid
+    assert {q.domain for q in questions} == {domain}
+    assert {q.split for q in questions} == {"A"}
+    assert all(q.doc_ids for q in questions)
