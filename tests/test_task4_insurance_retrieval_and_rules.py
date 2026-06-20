@@ -4,7 +4,14 @@ from task4_insurance.agent import answer_question
 from task4_insurance.config import AppConfig
 from task4_insurance.pageindex_adapter import PageIndexAdapter
 from task4_insurance.question_loader import Question
-from task4_insurance.retrieval import BM25PageIndex, PageRecord, build_query_plan, expand_page_window, retrieve_evidence
+from task4_insurance.retrieval import (
+    BM25PageIndex,
+    PageRecord,
+    _retrieval_profile,
+    build_query_plan,
+    expand_page_window,
+    retrieve_evidence,
+)
 from task4_insurance.rules import audit_option_judgements
 
 
@@ -832,3 +839,182 @@ def test_audit_rejects_unknown_domain():
     import pytest
     with pytest.raises(ValueError, match="domain"):
         audit_option_judgements(question, {"A": {"status": "true"}, "B": {"status": "false"}})
+
+
+def _all_terms(plan):
+    terms = set(plan.global_terms)
+    for option in plan.option_queries.values():
+        terms.update(option.terms)
+    return terms
+
+
+def test_build_query_plan_for_financial_contracts_includes_rating_and_underwriter():
+    question = Question(
+        qid="fc_a_001",
+        domain="financial_contracts",
+        split="A",
+        question="text01 的主体信用评级是多少？发行规模是多少？主承销商是谁？",
+        options={
+            "A": "主体信用评级 AAA，发行规模 10 亿元，主承销商为 中信证券股份有限公司",
+            "B": "主体信用评级 AA+，发行规模 5 亿元，主承销商为 国泰君安证券股份有限公司",
+            "C": "无法确定",
+            "D": "其他",
+        },
+        answer_format="mcq",
+        type="债券合同",
+        doc_ids=["text01"],
+    )
+
+    plan = build_query_plan(question)
+    terms = _all_terms(plan)
+
+    assert "主体信用评级" in terms
+    assert "主承销商" in terms
+    assert "发行规模" in terms
+
+
+def test_build_query_plan_for_regulatory_includes_term_and_workdays():
+    question = Question(
+        qid="reg_a_001",
+        domain="regulatory",
+        split="A",
+        question="根据《管理办法》第三十二条，金融机构应当在 30 个工作日内提交差异报告，不得拒绝核对。",
+        options={
+            "A": "金融机构应当在 30 个工作日内提交差异报告",
+            "B": "金融机构不得拒绝核对",
+            "C": "其他",
+            "D": "无法确定",
+        },
+        answer_format="multi",
+        type="监管法规",
+        doc_ids=["csrc_0001"],
+    )
+
+    plan = build_query_plan(question)
+    terms = _all_terms(plan)
+
+    assert "第三十二条" in terms
+    assert "不得" in terms
+    assert "应当" in terms
+    # 期限 30 个工作日，允许拆分匹配
+    assert any("30" in term for term in terms)
+    assert any("工作日" in term for term in terms)
+
+
+def test_build_query_plan_for_research_includes_year_and_cagr():
+    question = Question(
+        qid="res_a_001",
+        domain="research",
+        split="A",
+        question="2025 年 ICT 行业市场规模和 CAGR 分别是多少？",
+        options={
+            "A": "2025 年市场规模 1500 亿元，CAGR 为 15%",
+            "B": "2025 年市场规模 800 亿元，CAGR 为 8%",
+            "C": "无法确定",
+            "D": "其他",
+        },
+        answer_format="mcq",
+        type="行业研报",
+        doc_ids=["pack2_text01"],
+    )
+
+    plan = build_query_plan(question)
+    terms = _all_terms(plan)
+
+    assert "CAGR" in terms
+    assert "2025" in terms
+    assert "市场规模" in terms
+    assert "亿元" in terms
+
+
+def _make_synthetic_doc(pages_data):
+    structure = []
+    for page in pages_data:
+        structure.append({
+            "title": f"page {page['page']}",
+            "node_id": str(page["page"] - 1).zfill(4),
+            "start_index": page["page"],
+            "end_index": page["page"],
+            "summary": page["content"],
+        })
+    return {"structure": structure, "pages": pages_data}
+
+
+def test_retrieve_evidence_for_financial_contracts_hits_rating_page():
+    doc = _make_synthetic_doc([
+        {"page": 1, "content": "封面 募集说明书 text01"},
+        {"page": 2, "content": "目录 各章节标题"},
+        {"page": 3, "content": "发行人 ABC 集团有限公司 主体信用评级 AAA 主承销商 中信证券股份有限公司 发行规模 10 亿元"},
+        {"page": 4, "content": "其他无关内容"},
+    ])
+    index = FakeIndex({"text01": doc})
+    question = Question(
+        qid="fc_a_002",
+        domain="financial_contracts",
+        split="A",
+        question="text01 的主体信用评级是多少？主承销商是谁？",
+        options={
+            "A": "主体信用评级 AAA，主承销商为 中信证券股份有限公司",
+            "B": "主体信用评级 AA+，主承销商为 其他机构",
+        },
+        answer_format="mcq",
+        type="债券合同",
+        doc_ids=["text01"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(s.doc_id == "text01" and _contains_page(s.pages, 3) for s in selections)
+
+
+def test_retrieve_evidence_for_regulatory_hits_workdays_page():
+    doc = _make_synthetic_doc([
+        {"page": 1, "content": "中华人民共和国 管理办法 总则"},
+        {"page": 2, "content": "第三十二条 金融机构应当在 30 个工作日内提交差异报告，不得拒绝核对"},
+        {"page": 3, "content": "附则"},
+    ])
+    index = FakeIndex({"csrc_0001": doc})
+    question = Question(
+        qid="reg_a_002",
+        domain="regulatory",
+        split="A",
+        question="根据《管理办法》，金融机构应在多少个工作日内提交差异报告？",
+        options={
+            "A": "30 个工作日",
+            "B": "60 个工作日",
+        },
+        answer_format="mcq",
+        type="监管法规",
+        doc_ids=["csrc_0001"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(s.doc_id == "csrc_0001" and _contains_page(s.pages, 2) for s in selections)
+
+
+def test_retrieve_evidence_for_research_hits_market_size_page():
+    doc = _make_synthetic_doc([
+        {"page": 1, "content": "封面 ICT 行业研究报告"},
+        {"page": 2, "content": "2025 年 ICT 行业市场规模 1500 亿元 CAGR 15% 同比增长 12%"},
+        {"page": 3, "content": "风险提示"},
+    ])
+    index = FakeIndex({"pack2_text01": doc})
+    question = Question(
+        qid="res_a_002",
+        domain="research",
+        split="A",
+        question="2025 年 ICT 行业市场规模和 CAGR 分别是多少？",
+        options={
+            "A": "2025 年市场规模 1500 亿元，CAGR 为 15%",
+            "B": "2025 年市场规模 800 亿元，CAGR 为 8%",
+        },
+        answer_format="mcq",
+        type="行业研报",
+        doc_ids=["pack2_text01"],
+    )
+
+    selections = retrieve_evidence(question, index)
+
+    assert any(s.doc_id == "pack2_text01" and _contains_page(s.pages, 2) for s in selections)
+

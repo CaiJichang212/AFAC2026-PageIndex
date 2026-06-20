@@ -158,9 +158,246 @@ FINANCIAL_REPORTS_PROFILE = RetrievalProfile(
 )
 
 
+FINANCIAL_CONTRACTS_PROFILE = RetrievalProfile(
+    name="financial_contracts",
+    synonyms={
+        "发行主体": ("发行主体", "发行人"),
+        "发行人": ("发行人", "发行主体"),
+        "发行规模": ("发行规模", "本期发行金额", "发行金额上限"),
+        "本期发行金额": ("本期发行金额", "发行规模", "发行金额上限"),
+        "主体信用评级": ("主体信用评级", "主体评级"),
+        "债项信用评级": ("债项信用评级", "债券信用评级"),
+        "受托管理人": ("受托管理人", "债券受托管理人"),
+        "主承销商": ("主承销商", "承销机构"),
+    },
+    important_terms=(
+        "发行人",
+        "发行主体",
+        "发行规模",
+        "本期发行金额",
+        "债券期限",
+        "票面利率",
+        "募集资金",
+        "主体信用评级",
+        "债项信用评级",
+        "AAA",
+        "AA+",
+        "评级展望",
+        "主承销商",
+        "牵头主承销商",
+        "联席主承销商",
+        "簿记管理人",
+        "受托管理人",
+        "债券持有人会议",
+        "信息披露",
+        "违约责任",
+        "偿债保障",
+        "担保",
+        "增信",
+        "募集说明书",
+        "承诺",
+    ),
+    risk_terms=(
+        "发行人",
+        "发行主体",
+        "发行规模",
+        "本期发行金额",
+        "债券期限",
+        "票面利率",
+        "募集资金",
+        "主体信用评级",
+        "债项信用评级",
+        "AAA",
+        "AA+",
+        "评级展望",
+        "主承销商",
+        "牵头主承销商",
+        "联席主承销商",
+        "簿记管理人",
+        "受托管理人",
+        "债券持有人会议",
+        "信息披露",
+        "违约责任",
+        "偿债保障",
+        "担保",
+        "增信",
+        "募集说明书",
+        "承诺",
+        "评级",
+        "违约",
+    ),
+    priority_terms=(
+        "发行人",
+        "发行主体",
+        "发行规模",
+        "主体信用评级",
+        "债项信用评级",
+        "主承销商",
+        "受托管理人",
+        "票面利率",
+        "债券期限",
+        "募集资金",
+    ),
+    page_window_radius=1,
+)
+
+REGULATORY_PROFILE = RetrievalProfile(
+    name="regulatory",
+    synonyms={
+        "客户尽职调查": ("客户尽职调查", "客户身份识别"),
+        "受益所有人": ("受益所有人", "受益人信息"),
+        "差异报告": ("差异报告", "重大差异报告"),
+        "保存": ("保存", "留存"),
+        "施行日期": ("施行日期", "自...起施行"),
+        "不得": ("不得", "禁止", "不得为"),
+        "应当": ("应当", "应"),
+    },
+    important_terms=(
+        "施行日期",
+        "发布",
+        "修订",
+        "办法",
+        "规定",
+        "管理办法",
+        "反洗钱",
+        "客户尽职调查",
+        "客户身份资料",
+        "交易记录保存",
+        "受益所有人",
+        "备案",
+        "核对",
+        "差异报告",
+        "可疑交易报告",
+        "工作日",
+        "个月",
+        "保存",
+        "应当",
+        "不得",
+        "可以",
+        "原则上",
+        "处罚",
+        "罚款",
+        "责令改正",
+        "警告",
+        "没收",
+        "行政处罚决定书",
+        "当事人",
+        "违法事实",
+        "信息披露",
+        "敏感数据",
+        "终端设备",
+        "上市公司",
+        "独立董事",
+        "股东大会",
+        "特别决议",
+    ),
+    risk_terms=(
+        "应当",
+        "不得",
+        "可以",
+        "原则上",
+        "施行日期",
+        "处罚",
+        "责令改正",
+        "罚款",
+        "工作日",
+        "个月",
+        "差异报告",
+        "可疑交易报告",
+        "受益所有人",
+        "客户尽职调查",
+    ),
+    priority_terms=(
+        "应当",
+        "不得",
+        "施行日期",
+        "工作日",
+        "差异报告",
+        "受益所有人",
+        "客户尽职调查",
+        "可疑交易报告",
+        "处罚",
+        "管理办法",
+    ),
+    page_window_radius=1,
+)
+
+RESEARCH_PROFILE = RetrievalProfile(
+    name="research",
+    synonyms={
+        "复合增速": ("复合增速", "CAGR", "年复合增长率"),
+        "CAGR": ("CAGR", "复合增速", "年复合增长率"),
+        "市场规模": ("市场规模", "市场空间"),
+        "营收": ("营收", "收入", "营业收入"),
+        "同比增长": ("同比增长", "同比增速"),
+        "渗透率": ("渗透率", "占比"),
+        "预计": ("预计", "预测"),
+    },
+    important_terms=(
+        "市场规模",
+        "预计",
+        "预测",
+        "达到",
+        "接近",
+        "同比",
+        "复合增速",
+        "CAGR",
+        "渗透率",
+        "出货量",
+        "销量",
+        "收入",
+        "营收",
+        "净利润",
+        "毛利率",
+        "费用率",
+        "行业",
+        "公司",
+        "亿元",
+        "亿美元",
+        "万美元",
+        "百分点",
+        "银保渠道",
+        "ICT",
+        "光通信",
+        "芯片",
+        "RFID",
+        "金融信创",
+        "2022",
+        "2025",
+        "2029",
+        "2030",
+    ),
+    risk_terms=(
+        "CAGR",
+        "复合增速",
+        "市场规模",
+        "同比",
+        "渗透率",
+        "预计",
+        "预测",
+        "出货量",
+    ),
+    priority_terms=(
+        "市场规模",
+        "CAGR",
+        "复合增速",
+        "渗透率",
+        "同比",
+        "出货量",
+        "营收",
+        "净利润",
+        "毛利率",
+    ),
+    page_window_radius=2,
+)
+
+
 _PROFILES: dict[str, RetrievalProfile] = {
     "insurance": INSURANCE_PROFILE,
     "financial_reports": FINANCIAL_REPORTS_PROFILE,
+    "financial_contracts": FINANCIAL_CONTRACTS_PROFILE,
+    "regulatory": REGULATORY_PROFILE,
+    "research": RESEARCH_PROFILE,
 }
 
 
@@ -571,6 +808,17 @@ def _extract_key_terms(text: str, profile: RetrievalProfile) -> list[str]:
             if 2 <= len(chunk) <= 12 and re.search(r"[一-龥]", chunk):
                 if any(marker in chunk for marker in finance_markers):
                     terms.append(chunk)
+    elif profile.name == "financial_contracts":
+        terms.extend(_extract_company_like_terms(text))
+        terms.extend(_extract_legal_refs(text))
+        terms.extend(_extract_numeric_terms(text))
+    elif profile.name == "regulatory":
+        terms.extend(_extract_legal_refs(text))
+        terms.extend(_extract_numeric_terms(text))
+    elif profile.name == "research":
+        terms.extend(_extract_research_metric_terms(text))
+        terms.extend(_extract_numeric_terms(text))
+        terms.extend(_extract_company_like_terms(text))
     else:
         insurance_markers = (
             "驾驶",
@@ -594,6 +842,105 @@ def _extract_key_terms(text: str, profile: RetrievalProfile) -> list[str]:
                 if any(marker in chunk for marker in insurance_markers):
                     terms.append(chunk)
     return _dedupe_terms(terms)
+
+
+_COMPANY_SUFFIXES = (
+    "有限公司",
+    "股份有限公司",
+    "集团",
+    "证券",
+    "银行",
+    "控股",
+    "会计师事务所",
+    "律师事务所",
+)
+
+
+def _extract_company_like_terms(text: str) -> list[str]:
+    candidates: list[str] = []
+    pattern = re.compile(
+        r"[一-龥A-Za-z0-9]{2,18}(?:股份有限公司|有限公司|会计师事务所|律师事务所|集团|证券|银行|控股)"
+    )
+    for match in pattern.findall(text or ""):
+        if 2 <= len(match) <= 20 and match not in candidates:
+            candidates.append(match)
+    return candidates
+
+
+def _extract_legal_refs(text: str) -> list[str]:
+    candidates: list[str] = []
+    for title in re.findall(r"《([^》]+)》", text or ""):
+        title = title.strip()
+        if title and title not in candidates:
+            candidates.append(title)
+    for article in re.findall(r"第[一二三四五六七八九十百千万零0-9]+条", text or ""):
+        if article not in candidates:
+            candidates.append(article)
+    return candidates
+
+
+def _extract_numeric_terms(text: str) -> list[str]:
+    candidates: list[str] = []
+    text = text or ""
+    patterns = (
+        r"\d+(?:\.\d+)?亿元",
+        r"\d+(?:\.\d+)?亿美元",
+        r"\d+(?:\.\d+)?万美元",
+        r"\d+(?:\.\d+)?万元",
+        r"\d+(?:\.\d+)?亿",
+        r"\d+(?:\.\d+)?%",
+        r"\d+(?:\.\d+)?个百分点",
+        r"\d+\s*个工作日",
+        r"\d+\s*工作日",
+        r"\d+\s*个月",
+        r"\d+\s*年",
+        r"\d+\s*日",
+        r"\d+\s*季度",
+        r"(?:19|20)\d{2}",
+        r"CAGR",
+    )
+    for pattern in patterns:
+        for match in re.findall(pattern, text):
+            term = match.strip()
+            if term and term not in candidates:
+                candidates.append(term)
+    return candidates
+
+
+_RESEARCH_METRIC_PHRASES = (
+    "市场规模",
+    "市场空间",
+    "同比增长",
+    "同比增速",
+    "同比",
+    "复合增速",
+    "年复合增长率",
+    "CAGR",
+    "渗透率",
+    "出货量",
+    "销量",
+    "营业收入",
+    "营收",
+    "收入",
+    "净利润",
+    "毛利率",
+    "费用率",
+    "亿元",
+    "亿美元",
+    "万美元",
+    "百分点",
+    "预计",
+    "预测",
+)
+
+
+def _extract_research_metric_terms(text: str) -> list[str]:
+    candidates: list[str] = []
+    text = text or ""
+    for phrase in _RESEARCH_METRIC_PHRASES:
+        if phrase in text and phrase not in candidates:
+            candidates.append(phrase)
+    return candidates
 
 
 def _tokenize_query_terms(terms: list[str] | tuple[str, ...]) -> list[str]:
