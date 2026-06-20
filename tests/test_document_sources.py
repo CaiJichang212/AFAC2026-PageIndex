@@ -146,3 +146,139 @@ def test_parse_document_raises_for_empty_txt(tmp_path):
     source = DocumentSource(doc_id="empty", path=empty, source_type="txt")
     with pytest.raises(ValueError, match="empty.txt"):
         parse_document(source, ())
+
+
+# ---------------------------------------------------------------------------
+# _is_reusable_entry unit tests (Task 3)
+# ---------------------------------------------------------------------------
+
+
+def _make_source(tmp_path, *, source_type="pdf", suffix=".pdf"):
+    path = tmp_path / f"doc{suffix}"
+    path.write_bytes(b"")
+    return DocumentSource(doc_id="doc", path=path, source_type=source_type)
+
+
+def test_is_reusable_entry_returns_false_when_no_pageindex_doc(tmp_path):
+    from task4_insurance.pageindex_adapter import _is_reusable_entry
+
+    source = _make_source(tmp_path)
+    entry = {
+        "source_path": str(source.path.resolve()),
+        "source_type": "pdf",
+        "parser_version": PARSER_VERSION,
+        "pageindex_doc_id": "uuid",
+    }
+    assert (
+        _is_reusable_entry(
+            entry,
+            source,
+            allow_legacy_pdf_without_metadata=False,
+            has_pageindex_doc=False,
+        )
+        is False
+    )
+
+
+def test_is_reusable_entry_returns_false_for_missing_entry(tmp_path):
+    from task4_insurance.pageindex_adapter import _is_reusable_entry
+
+    source = _make_source(tmp_path)
+    assert (
+        _is_reusable_entry(
+            None,
+            source,
+            allow_legacy_pdf_without_metadata=True,
+            has_pageindex_doc=True,
+        )
+        is False
+    )
+
+
+def test_is_reusable_entry_strict_match_requires_source_type_and_version(
+    tmp_path,
+):
+    from task4_insurance.pageindex_adapter import _is_reusable_entry
+
+    source = _make_source(tmp_path, source_type="html", suffix=".html")
+    base_entry = {
+        "source_path": str(source.path.resolve()),
+        "source_type": "html",
+        "parser_version": PARSER_VERSION,
+        "pageindex_doc_id": "uuid",
+    }
+    assert _is_reusable_entry(
+        base_entry,
+        source,
+        allow_legacy_pdf_without_metadata=False,
+        has_pageindex_doc=True,
+    )
+
+    # parser_version mismatch must invalidate reuse.
+    bad_version = {**base_entry, "parser_version": "logical-pages-v0"}
+    assert not _is_reusable_entry(
+        bad_version,
+        source,
+        allow_legacy_pdf_without_metadata=False,
+        has_pageindex_doc=True,
+    )
+
+    # source_type mismatch must invalidate reuse.
+    bad_type = {**base_entry, "source_type": "txt"}
+    assert not _is_reusable_entry(
+        bad_type,
+        source,
+        allow_legacy_pdf_without_metadata=False,
+        has_pageindex_doc=True,
+    )
+
+    # source_path mismatch must invalidate reuse.
+    bad_path = {**base_entry, "source_path": "/somewhere/else.html"}
+    assert not _is_reusable_entry(
+        bad_path,
+        source,
+        allow_legacy_pdf_without_metadata=False,
+        has_pageindex_doc=True,
+    )
+
+
+def test_is_reusable_entry_accepts_legacy_pdf_when_allowed(tmp_path):
+    from task4_insurance.pageindex_adapter import _is_reusable_entry
+
+    source = _make_source(tmp_path)
+    legacy_entry = {
+        "source_path": str(source.path.resolve()),
+        "pageindex_doc_id": "uuid",
+        # No source_type / parser_version (legacy schema).
+    }
+    assert _is_reusable_entry(
+        legacy_entry,
+        source,
+        allow_legacy_pdf_without_metadata=True,
+        has_pageindex_doc=True,
+    )
+    # Strict mode (new domains) must reject the same legacy entry.
+    assert not _is_reusable_entry(
+        legacy_entry,
+        source,
+        allow_legacy_pdf_without_metadata=False,
+        has_pageindex_doc=True,
+    )
+
+
+def test_is_reusable_entry_legacy_only_for_pdf_sources(tmp_path):
+    from task4_insurance.pageindex_adapter import _is_reusable_entry
+
+    # A TXT source with a legacy entry must never be considered reusable; the
+    # legacy carve-out exists only for PDF.
+    source = _make_source(tmp_path, source_type="txt", suffix=".txt")
+    legacy_entry = {
+        "source_path": str(source.path.resolve()),
+        "pageindex_doc_id": "uuid",
+    }
+    assert not _is_reusable_entry(
+        legacy_entry,
+        source,
+        allow_legacy_pdf_without_metadata=True,
+        has_pageindex_doc=True,
+    )

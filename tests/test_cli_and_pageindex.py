@@ -38,6 +38,10 @@ def test_prepare_index_can_limit_to_requested_doc_ids(tmp_path):
 
     assert sorted(manifest["documents"]) == ["1", "3"]
     assert len(adapter.client.saved_doc_ids) == 2
+    for doc_id in ("1", "3"):
+        entry = manifest["documents"][doc_id]
+        assert entry["source_type"] == "pdf"
+        assert entry["parser_version"] == "logical-pages-v1"
 
 
 def test_build_lightweight_pdf_doc_includes_cached_pages_for_retrieval():
@@ -224,7 +228,168 @@ def test_prepare_index_for_financial_reports_writes_only_requested_doc_id(monkey
     assert sorted(manifest["documents"]) == ["annual_byd_2024_report"]
     entry = manifest["documents"]["annual_byd_2024_report"]
     assert entry["source_path"].endswith("annual_byd_2024_report.PDF")
+    assert entry["source_type"] == "pdf"
+    assert entry["parser_version"] == "logical-pages-v1"
     assert manifest["domain"] == "financial_reports"
+
+
+def test_prepare_index_reuses_legacy_insurance_entry_without_new_fields():
+    """Legacy insurance manifests (no source_type/parser_version) must keep
+    being reusable as long as the PDF source_path matches and the workspace
+    still holds the indexed pageindex_doc_id; on reuse the new fields should
+    be backfilled."""
+
+    config = AppConfig.default()
+    source_path = str((config.raw_insurance_dir / "1.pdf").resolve())
+
+    class FakeClient:
+        def __init__(self):
+            self.documents = {"legacy-doc-1": {"id": "legacy-doc-1"}}
+            self.saved_doc_ids = []
+
+        def _save_doc(self, doc_id):
+            self.saved_doc_ids.append(doc_id)
+            self.documents[doc_id] = {"id": doc_id}
+
+    adapter = object.__new__(cli.PageIndexAdapter)
+    adapter.config = config
+    adapter.client = FakeClient()
+    adapter.manifest = {
+        "domain": "insurance",
+        "documents": {
+            "1": {
+                "source_path": source_path,
+                "pageindex_doc_id": "legacy-doc-1",
+                "indexed_at": 1700000000.0,
+            }
+        },
+    }
+    adapter._save_manifest = lambda: None
+    adapter._build_lightweight_pdf_doc = lambda _path: (_ for _ in ()).throw(
+        AssertionError("Should not re-index legacy insurance entry")
+    )
+
+    manifest = cli.PageIndexAdapter.prepare_index(adapter, doc_ids=["1"])
+
+    entry = manifest["documents"]["1"]
+    assert adapter.client.saved_doc_ids == []
+    assert entry["pageindex_doc_id"] == "legacy-doc-1"
+    assert entry["source_type"] == "pdf"
+    assert entry["parser_version"] == "logical-pages-v1"
+
+
+def test_prepare_index_reindexes_when_parser_version_mismatches():
+    """For the new domains we must require a strict parser_version match;
+    a stale entry should trigger re-indexing."""
+
+    config = AppConfig.default(domain="financial_reports")
+    source_path = str(
+        (config.raw_doc_dir / "annual_byd_2024_report.PDF").resolve()
+    )
+
+    class FakeClient:
+        def __init__(self):
+            self.documents = {"old-doc": {"id": "old-doc"}}
+            self.saved_doc_ids = []
+
+        def _save_doc(self, doc_id):
+            self.saved_doc_ids.append(doc_id)
+            self.documents[doc_id] = {"id": doc_id}
+
+    adapter = object.__new__(cli.PageIndexAdapter)
+    adapter.config = config
+    adapter.client = FakeClient()
+    adapter.manifest = {
+        "domain": "financial_reports",
+        "documents": {
+            "annual_byd_2024_report": {
+                "source_path": source_path,
+                "source_type": "pdf",
+                "parser_version": "logical-pages-v0",
+                "pageindex_doc_id": "old-doc",
+                "indexed_at": 1700000000.0,
+            }
+        },
+    }
+    adapter._save_manifest = lambda: None
+    adapter._build_lightweight_pdf_doc = lambda _path: {
+        "type": "pdf",
+        "path": str(_path),
+        "doc_name": _path.name,
+        "doc_description": "",
+        "page_count": 1,
+        "structure": [],
+    }
+
+    manifest = cli.PageIndexAdapter.prepare_index(
+        adapter, doc_ids=["annual_byd_2024_report"]
+    )
+
+    entry = manifest["documents"]["annual_byd_2024_report"]
+    assert len(adapter.client.saved_doc_ids) == 1
+    assert entry["parser_version"] == "logical-pages-v1"
+    # New pageindex doc id is generated; the legacy one is no longer used.
+    assert entry["pageindex_doc_id"] != "old-doc"
+
+
+def test_get_pages_returns_cached_html_pages_for_regulatory_doc():
+    """``PageIndexAdapter.get_pages`` should work for HTML/TXT cached pages
+    written by the new document_sources parser."""
+    import json
+
+    from task4_insurance.document_sources import DocumentSource, parse_document
+    from task4_insurance.pageindex_adapter import PageIndexAdapter
+
+    config = AppConfig.default(domain="regulatory")
+    html_path = (
+        config.raw_doc_dir / "html" / "csrc_0271.html"
+    )
+    parsed = parse_document(
+        DocumentSource(
+            doc_id="csrc_0271", path=html_path, source_type="html"
+        ),
+        config.domain_spec.summary_keywords,
+    )
+
+    class StubClient:
+        def __init__(self, doc):
+            self.documents = {"pageindex-uuid": doc}
+
+        def get_page_content(self, doc_id, pages):
+            doc = self.documents[doc_id]
+            page_map = {p["page"]: p["content"] for p in doc["pages"]}
+            wanted = [int(token) for token in pages.split(",") if token]
+            return json.dumps(
+                [
+                    {"page": p, "content": page_map[p]}
+                    for p in wanted
+                    if p in page_map
+                ],
+                ensure_ascii=False,
+            )
+
+    adapter = object.__new__(PageIndexAdapter)
+    adapter.config = config
+    adapter.client = StubClient(parsed)
+    adapter.manifest = {
+        "domain": "regulatory",
+        "documents": {
+            "csrc_0271": {
+                "source_path": str(html_path.resolve()),
+                "source_type": "html",
+                "parser_version": "logical-pages-v1",
+                "pageindex_doc_id": "pageindex-uuid",
+                "indexed_at": 1700000000.0,
+            }
+        },
+    }
+
+    pages = adapter.get_pages("csrc_0271", "1")
+
+    assert isinstance(pages, list)
+    assert pages and pages[0]["page"] == 1
+    assert isinstance(pages[0]["content"], str)
+    assert pages[0]["content"]
 
 
 def test_prepare_index_rejects_doc_ids_outside_domain():

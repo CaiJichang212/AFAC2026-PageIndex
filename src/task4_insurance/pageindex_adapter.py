@@ -8,14 +8,65 @@ from pathlib import Path
 from typing import Any
 
 from .config import AppConfig
-from .domains import domain_pdf_path, iter_domain_doc_ids
+from .domains import iter_domain_doc_ids
 from .agent import RetrievalGuard
 from .document_sources import (
     DocumentSource,
+    PARSER_VERSION,
     parse_document,
+    resolve_document_source,
     _detect_repeated_header_lines,
     _page_title,
 )
+
+
+_LEGACY_PDF_LEGACY_DOMAINS: frozenset[str] = frozenset(
+    {"insurance", "financial_reports"}
+)
+
+
+def _is_reusable_entry(
+    entry: dict[str, Any] | None,
+    source: DocumentSource,
+    *,
+    allow_legacy_pdf_without_metadata: bool,
+    has_pageindex_doc: bool,
+) -> bool:
+    """Decide whether an existing manifest entry can be reused as-is.
+
+    Reuse requires the workspace to still hold the indexed pageindex doc and
+    the manifest entry to point at the same source path. New (multidomain)
+    domains additionally require ``source_type`` and ``parser_version`` to
+    match exactly. Legacy ``insurance`` / ``financial_reports`` PDF entries
+    that pre-date the multidomain schema are accepted when
+    ``allow_legacy_pdf_without_metadata`` is set.
+    """
+
+    if not isinstance(entry, dict):
+        return False
+    if not has_pageindex_doc:
+        return False
+    if not entry.get("pageindex_doc_id"):
+        return False
+    expected_source_path = str(Path(source.path).resolve())
+    if entry.get("source_path") != expected_source_path:
+        return False
+
+    entry_source_type = entry.get("source_type")
+    entry_parser_version = entry.get("parser_version")
+
+    if entry_source_type is None and entry_parser_version is None:
+        # Legacy schema; only acceptable for PDF sources in the legacy
+        # domains.
+        return bool(
+            allow_legacy_pdf_without_metadata and source.source_type == "pdf"
+        )
+
+    if entry_source_type != source.source_type:
+        return False
+    if entry_parser_version != PARSER_VERSION:
+        return False
+    return True
 
 
 class PageIndexAdapter:
@@ -36,22 +87,39 @@ class PageIndexAdapter:
     def prepare_index(self, *, force: bool = False, doc_ids: list[str] | tuple[str, ...] | set[str] | None = None) -> dict[str, Any]:
         docs = self.manifest.setdefault("documents", {})
         target_doc_ids = _normalize_doc_ids(self.config, doc_ids)
+        allow_legacy = self.config.domain in _LEGACY_PDF_LEGACY_DOMAINS
         for doc_id in target_doc_ids:
-            source_path = domain_pdf_path(self.config, doc_id).resolve()
+            source = resolve_document_source(self.config, doc_id)
+            resolved_path = str(Path(source.path).resolve())
             entry = docs.get(doc_id)
-            pageindex_doc_id = entry.get("pageindex_doc_id") if isinstance(entry, dict) else None
-            reusable = (
-                not force
-                and pageindex_doc_id in self.client.documents
-                and entry
-                and entry.get("source_path") == str(source_path)
+            pageindex_doc_id = (
+                entry.get("pageindex_doc_id") if isinstance(entry, dict) else None
             )
-            if not reusable:
-                pageindex_doc_id = self._index_pdf(source_path)
+            has_pageindex_doc = (
+                pageindex_doc_id is not None
+                and pageindex_doc_id in self.client.documents
+            )
+            reusable = (not force) and _is_reusable_entry(
+                entry,
+                source,
+                allow_legacy_pdf_without_metadata=allow_legacy,
+                has_pageindex_doc=has_pageindex_doc,
+            )
+            if reusable:
+                indexed_at = (
+                    entry.get("indexed_at")
+                    if isinstance(entry, dict)
+                    else None
+                ) or time.time()
+            else:
+                pageindex_doc_id = self._index_document(source)
+                indexed_at = time.time()
             docs[doc_id] = {
-                "source_path": str(source_path),
+                "source_path": resolved_path,
+                "source_type": source.source_type,
+                "parser_version": PARSER_VERSION,
                 "pageindex_doc_id": pageindex_doc_id,
-                "indexed_at": entry.get("indexed_at") if reusable and entry else time.time(),
+                "indexed_at": indexed_at,
             }
             self._save_manifest()
         return self.manifest
@@ -102,13 +170,30 @@ class PageIndexAdapter:
         self.config.pageindex_manifest_path.parent.mkdir(parents=True, exist_ok=True)
         self.config.pageindex_manifest_path.write_text(json.dumps(self.manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _index_pdf(self, source_path: Path) -> str:
+    def _index_document(self, source: DocumentSource) -> str:
+        """Index a :class:`DocumentSource` and return the new pageindex doc id."""
+
         doc_id = str(uuid.uuid4())
-        doc = self._build_lightweight_pdf_doc(source_path)
+        if source.source_type == "pdf":
+            # Keep the legacy hook so existing tests that monkeypatch
+            # ``_build_lightweight_pdf_doc`` continue to drive the PDF path.
+            doc = self._build_lightweight_pdf_doc(source.path)
+        else:
+            doc = parse_document(source, self.config.domain_spec.summary_keywords)
         doc["id"] = doc_id
         self.client.documents[doc_id] = doc
         self.client._save_doc(doc_id)
         return doc_id
+
+    def _index_pdf(self, source_path: Path) -> str:
+        """Backwards-compatible wrapper that indexes a PDF by file path."""
+
+        source = DocumentSource(
+            doc_id=Path(source_path).stem,
+            path=Path(source_path),
+            source_type="pdf",
+        )
+        return self._index_document(source)
 
     def _build_lightweight_pdf_doc(self, source_path: Path) -> dict[str, Any]:
         """Compatibility wrapper around :func:`parse_document` for PDF sources."""
@@ -157,5 +242,6 @@ __all__ = [
     "PageIndexAdapter",
     "QuestionScopedPageIndex",
     "_detect_repeated_header_lines",
+    "_is_reusable_entry",
     "_page_title",
 ]
