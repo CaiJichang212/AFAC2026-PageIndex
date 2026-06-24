@@ -320,3 +320,50 @@ def test_backwards_compatible_call_without_config_or_cache():
     assert "audit_log" in result.evidence
     # 未开启 refine → 不应触发
     assert "refine" not in result.evidence["audit_log"]["triggers"]
+
+
+# ---------- Task 7: 5 领域 prompt 含主规则约束句 ----------
+
+
+def test_all_domain_prompts_contain_main_rule_clause():
+    """5 领域 × main/self_check 两阶段 = 10 个 prompt 必须含「主规则」约束句。"""
+
+    from task4_insurance.agent import _system_prompt
+
+    main_rule_keywords = ("主规则", "扣减")
+    for domain in ("insurance", "financial_reports", "financial_contracts",
+                   "regulatory", "research"):
+        for stage in ("answer", "self_check"):
+            text = _system_prompt(stage, domain)
+            for kw in main_rule_keywords:
+                assert kw in text, (
+                    f"prompt domain={domain} stage={stage} 缺少关键约束词 '{kw}'"
+                )
+
+
+def test_insurance_prompt_contains_symmetry_clause():
+    from task4_insurance.agent import _system_prompt
+
+    for stage in ("answer", "self_check"):
+        text = _system_prompt(stage, "insurance")
+        assert "对称" in text, f"insurance/{stage} 缺少结构相似条款对称要求"
+
+
+def test_regulatory_prompt_contains_subset_clause():
+    from task4_insurance.agent import _system_prompt
+
+    for stage in ("answer", "self_check"):
+        text = _system_prompt(stage, "regulatory")
+        assert "较高风险" in text or "全部" in text, (
+            f"regulatory/{stage} 缺少集合等价提示"
+        )
+
+
+def test_research_prompt_references_verified_facts():
+    from task4_insurance.agent import _system_prompt
+
+    for stage in ("answer", "self_check"):
+        text = _system_prompt(stage, "research")
+        assert "verified_facts" in text, (
+            f"research/{stage} 缺少 verified_facts 同义映射引用"
+        )
