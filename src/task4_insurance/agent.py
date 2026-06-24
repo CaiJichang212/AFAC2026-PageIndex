@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from openai import OpenAI
 
 from .config import AppConfig
+from .domains import tf_domain_prior
 from .fact_cache import FactCache
 from .question_loader import Question
 from .retrieval import RetrievalSelection, refine_evidence, retrieve_evidence
@@ -394,7 +395,9 @@ _TF_DOMAIN_PRIORS = {
 
 
 def _tf_domain_prior(domain: str) -> str:
-    return _TF_DOMAIN_PRIORS.get(domain, "B")
+    """Backward-compat shim; new code should call domains.tf_domain_prior directly."""
+
+    return tf_domain_prior(domain)
 
 
 def _first_page_int(pages: str) -> int:

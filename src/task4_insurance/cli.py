@@ -7,10 +7,10 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from .agent import OpenAICompatibleLLM, answer_question
+from .agent import AnswerResult, OpenAICompatibleLLM, TokenUsage, answer_question
 from .audit import AuditWriter
 from .config import AppConfig
-from .domains import iter_domain_doc_ids, supported_domains
+from .domains import iter_domain_doc_ids, supported_domains, tf_domain_prior
 from .fact_cache import FactCache
 from .pageindex_adapter import PageIndexAdapter
 from .question_loader import Question, load_questions
@@ -186,15 +186,78 @@ def _answer_one(
             fact_cache=fact_cache,
         )
     except Exception as exc:
+        # 兜底：写入 errors.jsonl 后构造完整 fallback AnswerResult；绝不再抛。
         audit.record_error(question.qid, "answer_question", repr(exc))
-        raise
-    finally:
+        result = _fallback_answer_result(
+            question, exc, llm_model_name=getattr(llm, "model_name", "")
+        )
+        audit.record_result(result)
         audit.record_timing(question.qid, "answer_question", time.perf_counter() - started)
+        return result
+    audit.record_timing(question.qid, "answer_question", time.perf_counter() - started)
 
     audit.record_result(result)
     for call in result.model_calls:
         audit.record_usage(question.qid, call["stage"], call.get("model", ""), call["usage"])
     return result
+
+
+def _fallback_answer_result(
+    question: Question,
+    exc: Exception,
+    *,
+    llm_model_name: str = "",
+) -> AnswerResult:
+    """Construct a full AnswerResult to keep evidence.jsonl schema intact when
+    answer_question raises. Never invents content beyond the question itself.
+    """
+
+    if question.answer_format == "tf":
+        fallback_answer = tf_domain_prior(question.domain)
+    elif question.answer_format == "mcq":
+        fallback_answer = "A"
+    else:
+        fallback_answer = ""
+
+    evidence = {
+        "question": {
+            "qid": question.qid,
+            "domain": question.domain,
+            "split": question.split,
+            "question": question.question,
+            "options": question.options,
+            "answer_format": question.answer_format,
+            "type": question.type,
+            "doc_ids": question.doc_ids,
+        },
+        "page_selections": [],
+        "retrieval_reasons": [],
+        "pages": [],
+        "option_judgements": {
+            letter: {"status": "unknown", "support_refs": [], "missing_premises": [], "calculation": ""}
+            for letter in question.options
+        },
+        "evidence_refs": [],
+        "calculation": "",
+        "confidence": "low",
+        "rule_issues": [],
+        "final_statuses": {letter: "unknown" for letter in question.options},
+        "audit_log": {
+            "triggers": ("cli_fallback",),
+            "refine_added_pages": {},
+            "gate_decisions": (f"cli_fallback→{fallback_answer or '<empty>'}",),
+            "fact_cache_hits": (),
+        },
+        "fallback_reason": repr(exc),
+    }
+    return AnswerResult(
+        qid=question.qid,
+        answer=fallback_answer,
+        usage=TokenUsage(),
+        evidence=evidence,
+        raw_response={"fallback": True, "reason": repr(exc)},
+        model_calls=[],
+    )
 
 
 def _timed(audit: AuditWriter, qid: str, stage: str, fn):

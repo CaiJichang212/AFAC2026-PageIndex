@@ -154,3 +154,67 @@ def test_pipeline_smoke_with_fact_cache_hit(tmp_path: Path):
     assert any(h.get("source") == "prompt_inject" for h in hits), (
         f"expected fact_cache prompt_inject in Q2, got: {hits}"
     )
+
+
+def test_repair_failure_does_not_abort_batch(tmp_path: Path):
+    """answer 阶段返回非法 unknown、repair 阶段返回空 → 必须走 cli_fallback，
+    不应阻塞 batch；3 题全部进 answer.csv，失败题留迹 errors.jsonl。"""
+
+    audit = AuditWriter(tmp_path)
+    adapter = _FakeAdapter("text01")
+    questions = [
+        _q("fc_a_010", "选项 A"),
+        _q("fc_a_011", "选项 A"),
+        _q("fc_a_012", "选项 A"),
+    ]
+
+    def _illegal_answer_payload() -> dict[str, Any]:
+        return {
+            "answer": "unknown",  # 非法 answer
+            "option_judgements": {
+                letter: {"status": "unknown", "support_refs": [], "missing_premises": [], "calculation": ""}
+                for letter in "ABCD"
+            },
+            "evidence_refs": [],
+            "calculation": "",
+            "confidence": "low",
+        }
+
+    def _empty_repair_payload() -> dict[str, Any]:
+        return {"answer": "", "option_judgements": {}, "evidence_refs": [], "calculation": "", "confidence": ""}
+
+    llm = _ScriptedLLM(
+        scripts={
+            "answer": [_illegal_answer_payload() for _ in range(3)],
+            "self_check": [_illegal_answer_payload() for _ in range(3)],
+            "repair_answer": [_empty_repair_payload() for _ in range(3)],
+        }
+    )
+
+    cfg = AppConfig.default(domain="financial_contracts")
+    fact_cache = FactCache(cfg.domain)
+    for q in questions:
+        # 关键断言：不抛 ValueError；返回 fallback AnswerResult
+        result = _answer_one(q, adapter, llm, audit, config=cfg, fact_cache=fact_cache)
+        assert result is not None
+    audit.write_answer_csv()
+
+    csv_path = tmp_path / "answer.csv"
+    lines = csv_path.read_text(encoding="utf-8").strip().splitlines()
+    # header + summary + 3 questions = 5 lines
+    assert len(lines) == 5, f"answer.csv 应有 5 行 (header+summary+3 题)，实际 {len(lines)} 行"
+
+    # errors.jsonl 必须存在并记录 3 次失败
+    errors_path = tmp_path / "errors.jsonl"
+    assert errors_path.exists(), "errors.jsonl 必须存在"
+    err_lines = errors_path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(err_lines) == 3, f"errors.jsonl 应有 3 行，实际 {len(err_lines)} 行"
+
+    # evidence.jsonl 每行 audit_log.triggers 应含 "cli_fallback"
+    ev_lines = (tmp_path / "evidence.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(ev_lines) == 3
+    for line in ev_lines:
+        obj = json.loads(line)
+        triggers = obj["evidence"]["audit_log"]["triggers"]
+        assert "cli_fallback" in triggers, f"audit_log.triggers 应含 cli_fallback，实际 {triggers}"
+

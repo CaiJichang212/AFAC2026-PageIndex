@@ -206,6 +206,26 @@ SUPPORTED_DOMAIN_NAMES: tuple[str, ...] = (
 )
 
 
+# Domain priors used as last-resort fallback for TF questions whose evidence
+# is entirely "unknown" after refine + self_check + repair. Picked from the
+# 2026-06-24 pipeline overhaul diagnosis: insurance / financial_contracts tend
+# to test "必备条款是否存在" (lean A=正确), the other three lean towards
+# "否定陷阱" (lean B=错误).
+_TF_DOMAIN_PRIORS: Mapping[str, str] = {
+    "insurance": "A",
+    "financial_contracts": "A",
+    "regulatory": "B",
+    "financial_reports": "B",
+    "research": "B",
+}
+
+
+def tf_domain_prior(domain: str) -> str:
+    """Return the fallback TF answer letter ('A'|'B') for the given domain."""
+
+    return _TF_DOMAIN_PRIORS.get(domain, "B")
+
+
 def supported_domains() -> tuple[str, ...]:
     return SUPPORTED_DOMAIN_NAMES
 
