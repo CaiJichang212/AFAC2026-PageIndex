@@ -6,6 +6,7 @@ from task4_insurance.rules import (
     check_interval_options,
     check_mutex_options,
     check_unit_consistency,
+    enforce_interval_violation,
 )
 
 
@@ -101,6 +102,59 @@ def test_interval_skips_when_no_boundary_text():
     question = _question(options={"A": "无", "B": "无", "C": "无", "D": "无"})
     judgements = {k: {"status": "true"} for k in "ABCD"}
     assert check_interval_options(question, judgements, [{"page": 1, "content": ""}]) == []
+
+
+# ---------- enforce_interval_violation ----------
+
+
+def test_enforce_interval_violation_kicks_out_violator():
+    """fc_a_004 重现：选项 D 区间 [63%, 66%]，证据中含 66.38% 越界。"""
+    question = _question(
+        options={
+            "A": "无关",
+            "B": "无关",
+            "C": "无关",
+            "D": "资产负债率在 63% 至 66% 之间",
+        }
+    )
+    judgements = {
+        "A": {"status": "false"},
+        "B": {"status": "false"},
+        "C": {"status": "false"},
+        "D": {"status": "true"},
+    }
+    evidence_pages = [
+        {"page": 1, "content": "公司近三年资产负债率分别为 66.38%、65.54%、63.51%。"}
+    ]
+    issues = check_interval_options(question, judgements, evidence_pages)
+    statuses = {letter: j["status"] for letter, j in judgements.items()}
+    removed = enforce_interval_violation(question, statuses, issues)
+    assert removed == ["D"]
+    assert statuses["D"] == "false"
+    # 不退化：其它选项 status 保持不变
+    assert statuses["A"] == "false"
+    assert statuses["B"] == "false"
+    assert statuses["C"] == "false"
+
+
+def test_enforce_interval_violation_keeps_in_range():
+    """不退化场景：选项区间 [10%, 20%]，证据值 15% 在区间内，不应剔除。"""
+    question = _question(
+        options={
+            "A": "无",
+            "B": "无",
+            "C": "无",
+            "D": "毛利率在 10% 至 20% 之间",
+        }
+    )
+    judgements = {"A": {"status": "false"}, "B": {"status": "false"},
+                  "C": {"status": "false"}, "D": {"status": "true"}}
+    evidence_pages = [{"page": 1, "content": "毛利率 15%。"}]
+    issues = check_interval_options(question, judgements, evidence_pages)
+    statuses = {letter: j["status"] for letter, j in judgements.items()}
+    removed = enforce_interval_violation(question, statuses, issues)
+    assert removed == []
+    assert statuses["D"] == "true"  # 不被改
 
 
 # ---------- check_unit_consistency ----------

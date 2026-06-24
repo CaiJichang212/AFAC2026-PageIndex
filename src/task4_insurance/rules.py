@@ -696,6 +696,35 @@ _UNIT_TOKENS = ("亿元", "万元", "千元", "百万元", "元")
 _UNIT_CONVERSION_KEYS = ("换算", "折算", "÷", "×10", "×1000", "×10000", "×100000000", "亿元为单位")
 
 
+def enforce_interval_violation(
+    question: Question,
+    statuses: dict[str, str],
+    issues: list[RuleIssue],
+) -> list[str]:
+    """Demote status=true → false for options flagged by ``interval_boundary_violation``.
+
+    Only this single enforce function is allowed to flip true → false (越界数值
+    是结构化反证)。仅对 multi/mcq 生效；返回被剔除的字母列表，按字母序。
+
+    Strong post-condition: only touches options whose status was true AND
+    whose letter appears in an ``interval_boundary_violation`` issue.
+    """
+
+    if question.answer_format not in {"multi", "mcq"}:
+        return []
+    removed: list[str] = []
+    for issue in issues:
+        if issue.code != "interval_boundary_violation":
+            continue
+        for letter in issue.option_ids:
+            if statuses.get(letter) == TRUE_STATUS:
+                statuses[letter] = FALSE_STATUS
+                if letter not in removed:
+                    removed.append(letter)
+    removed.sort()
+    return removed
+
+
 def check_unit_consistency(
     question: Question,
     option_judgements: dict[str, Any],

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
 from openai import OpenAI
@@ -12,7 +12,12 @@ from .domains import tf_domain_prior
 from .fact_cache import FactCache
 from .question_loader import Question
 from .retrieval import RetrievalSelection, refine_evidence, retrieve_evidence
-from .rules import AuditLog, RuleAuditResult, audit_option_judgements
+from .rules import (
+    AuditLog,
+    RuleAuditResult,
+    audit_option_judgements,
+    enforce_interval_violation,
+)
 
 
 LEGAL_ANSWER_RE = re.compile(r"[A-D]")
@@ -150,6 +155,29 @@ def answer_question(
             if issue.code in _gate_codes:
                 audit_triggers.append(issue.code)
 
+    def _apply_gate_enforcement(_audit: RuleAuditResult) -> RuleAuditResult:
+        """Run enforce_* functions; reflect any mutations on final_statuses
+        back into the (immutable) RuleAuditResult and the working option_judgements.
+        Only enforce_interval_violation may flip true → false (spec §1.2)."""
+
+        mutable_statuses = dict(_audit.final_statuses)
+        removed_interval = enforce_interval_violation(question, mutable_statuses, list(_audit.issues))
+        if removed_interval:
+            for letter in removed_interval:
+                if isinstance(option_judgements.get(letter), dict):
+                    option_judgements[letter]["status"] = "false"
+            audit_gate_decisions.append(f"interval_violation_remove→{removed_interval}")
+            # Recompute recommended_answer from updated statuses for multi.
+            new_recommended = _audit.recommended_answer
+            if question.answer_format == "multi":
+                true_letters = sorted(l for l, s in mutable_statuses.items() if s == "true")
+                new_recommended = "".join(true_letters)
+            elif question.answer_format == "mcq":
+                true_letters = [l for l, s in mutable_statuses.items() if s == "true"]
+                new_recommended = true_letters[0] if len(true_letters) == 1 else _audit.recommended_answer
+            return replace(_audit, final_statuses=mutable_statuses, recommended_answer=new_recommended)
+        return _audit
+
     # ---- fact_cache 注入 ----
     verified_facts_text = ""
     if fact_cache is not None:
@@ -190,6 +218,7 @@ def answer_question(
         evidence_pages=pages,
     )
     _record_audit_triggers(audit)
+    audit = _apply_gate_enforcement(audit)
 
     # ---- 二次定向召回 (refine retrieval) ----
     refine_triggered = False
@@ -249,6 +278,7 @@ def answer_question(
             evidence_pages=pages,
         )
         _record_audit_triggers(audit)
+        audit = _apply_gate_enforcement(audit)
 
     try:
         answer = _finalize_answer(question, answer_raw, audit)
@@ -270,6 +300,7 @@ def answer_question(
             evidence_pages=pages,
         )
         _record_audit_triggers(audit)
+        audit = _apply_gate_enforcement(audit)
         answer = _finalize_answer(question, repaired_raw, audit)
 
     # ---- tf 双 unknown 领域先验回退 ----
