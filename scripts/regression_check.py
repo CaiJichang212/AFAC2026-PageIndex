@@ -71,25 +71,31 @@ def compare(
     common_qids = sorted(set(base.rows.keys()) & set(new_run.rows.keys()))
     flips = []
     correct_to_wrong = 0
+    gt_missing_qids: list[str] = []
     for qid in common_qids:
         b_ans = base.rows[qid]
         n_ans = new_run.rows[qid]
         if b_ans == n_ans:
             continue
         gt_flag = ""
-        if ground_truth is not None and qid in ground_truth:
-            gt = ground_truth[qid].strip().upper()
-            b_correct = b_ans == gt
-            n_correct = n_ans == gt
-            gt_flag = f"baseline_correct={b_correct} new_correct={n_correct}"
-            if b_correct and not n_correct:
-                correct_to_wrong += 1
+        if ground_truth is not None:
+            if qid in ground_truth:
+                gt = ground_truth[qid].strip().upper()
+                b_correct = b_ans == gt
+                n_correct = n_ans == gt
+                gt_flag = f"baseline_correct={b_correct} new_correct={n_correct}"
+                if b_correct and not n_correct:
+                    correct_to_wrong += 1
+            else:
+                gt_flag = "no_ground_truth"
+                gt_missing_qids.append(qid)
         flips.append({"qid": qid, "baseline": b_ans, "new": n_ans, "gt_flag": gt_flag})
     return {
         "baseline_tokens": base.summary_total_tokens,
         "new_tokens": new_run.summary_total_tokens,
         "flips": flips,
         "correct_to_wrong": correct_to_wrong,
+        "gt_missing_qids": gt_missing_qids,
         "common_qids": common_qids,
     }
 
@@ -101,6 +107,9 @@ def render_markdown(result: dict, *, title: str) -> str:
     lines.append(f"- common qids: {len(result['common_qids'])}")
     lines.append(f"- flips: {len(result['flips'])}")
     lines.append(f"- baseline-correct-to-new-wrong flips: {result['correct_to_wrong']}")
+    gt_missing = result.get("gt_missing_qids", [])
+    if gt_missing:
+        lines.append(f"- flips lacking ground truth: {len(gt_missing)}")
     lines.append("")
     if result["flips"]:
         lines.append("| qid | baseline | new | gt_flag |")
