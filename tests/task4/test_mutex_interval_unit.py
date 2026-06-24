@@ -74,6 +74,48 @@ def test_mutex_ignores_when_only_one_true():
     assert check_mutex_options(question, judgements) == []
 
 
+def test_mutex_skips_when_subjects_differ():
+    """reg_a_004 重现：不同主体（银行卡清算 vs 支付机构）但同单位日的不同时限不应判互斥。"""
+
+    question = _question(
+        options={
+            "A": "银行卡清算机构撤并分支机构的，应当至少提前 30 日报告",
+            "B": "无关 1",
+            "C": "支付机构调整收费标准的，应当至少提前 7 日公示",
+            "D": "无关 2",
+        }
+    )
+    judgements = {
+        "A": {"status": "true"},
+        "B": {"status": "false"},
+        "C": {"status": "true"},
+        "D": {"status": "false"},
+    }
+    issues = check_mutex_options(question, judgements)
+    assert issues == [], f"不同主体不应触发 mutex；实际 issues={issues}"
+
+
+def test_mutex_keeps_same_subject_conflict():
+    """fc_a_014 重现：同主体（同一合同方/通知期限）的数值冲突仍须保留。"""
+
+    question = _question(
+        options={
+            "A": "无关 A",
+            "B": "通知期限 10 日",
+            "C": "无关 C",
+            "D": "通知期限 5 日",
+        }
+    )
+    judgements = {
+        "A": {"status": "false"},
+        "B": {"status": "true"},
+        "C": {"status": "false"},
+        "D": {"status": "true"},
+    }
+    issues = check_mutex_options(question, judgements)
+    assert any(i.code == "mutex_value_conflict" for i in issues)
+
+
 # ---------- check_interval_options ----------
 
 

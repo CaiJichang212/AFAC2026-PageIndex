@@ -589,6 +589,45 @@ _MUTEX_NUMBER_UNIT_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(个工作日|工作日|日|天|月|年|亿元|万元|千元|元|%|‰)"
 )
 
+# Coarse subject markers; if two options pick distinct markers, treat as
+# different subjects and skip mutex comparison (reg_a_004 guard).
+_SUBJECT_MARKERS: tuple[str, ...] = (
+    "银行卡清算",
+    "非银行支付",
+    "支付机构",
+    "金融机构",
+    "保险公司",
+    "证券公司",
+    "上市公司",
+    "受益所有人",
+    "客户身份资料",
+    "数据处理者",
+    "银行业",
+    "信用评级机构",
+    "受托管理",
+    "发行人",
+    "募集人",
+    "投资者",
+)
+
+
+def _detect_subject_markers(text: str) -> set[str]:
+    """Return the set of subject markers appearing in option text (coarse)."""
+
+    return {marker for marker in _SUBJECT_MARKERS if marker in text}
+
+
+def _share_subject(text_a: str, text_b: str) -> bool:
+    """True iff the two option texts share at least one subject marker,
+    or neither contains any marker (fall back to original behaviour)."""
+
+    markers_a = _detect_subject_markers(text_a)
+    markers_b = _detect_subject_markers(text_b)
+    if not markers_a or not markers_b:
+        # 主体识别失败 → 保守视为同主体（保持原有判定能力，例如 fc_a_014）
+        return True
+    return bool(markers_a & markers_b)
+
 
 def check_mutex_options(question: Question, option_judgements: dict[str, Any]) -> list[RuleIssue]:
     """Detect contradictory true-true option pairs sharing the same numeric unit."""
@@ -618,6 +657,9 @@ def check_mutex_options(question: Question, option_judgements: dict[str, Any]) -
     for i in range(len(letters)):
         for j in range(i + 1, len(letters)):
             a, b = letters[i], letters[j]
+            # reg_a_004 guard: 主体不同则跳过数值互斥比较
+            if not _share_subject(question.options.get(a, ""), question.options.get(b, "")):
+                continue
             common_units = {unit for _, unit in extracted[a]} & {unit for _, unit in extracted[b]}
             for unit in common_units:
                 values_a = {value for value, u in extracted[a] if u == unit}
