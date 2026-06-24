@@ -313,6 +313,36 @@ def test_consistency_detects_answer_all_false():
     assert any(i.code == "answer_all_false" for i in issues)
 
 
+def test_consistency_detects_answer_no_true_status_with_unknown():
+    """ins_a_020 重现：3 false + 1 unknown，模型仍输出 D；应触发 answer_no_true_status。"""
+
+    question = _question(answer_format="mcq")
+    judgements = {
+        "A": {"status": "false"},
+        "B": {"status": "false"},
+        "C": {"status": "false"},
+        "D": {"status": "unknown"},
+    }
+    issues = check_answer_judgement_consistency(question, judgements, "D")
+    codes = {i.code for i in issues}
+    assert "answer_no_true_status" in codes, f"应触发 answer_no_true_status；实际 codes={codes}"
+
+
+def test_consistency_skips_answer_no_true_status_when_true_present():
+    """不退化：只要有 ≥ 1 个 true 选项就不触发。"""
+
+    question = _question(answer_format="mcq")
+    judgements = {
+        "A": {"status": "true"},
+        "B": {"status": "false"},
+        "C": {"status": "false"},
+        "D": {"status": "unknown"},
+    }
+    issues = check_answer_judgement_consistency(question, judgements, "A")
+    codes = {i.code for i in issues}
+    assert "answer_no_true_status" not in codes
+
+
 def test_consistency_clean_case_returns_empty():
     question = _question(answer_format="mcq")
     judgements = {"A": {"status": "true"}, "B": {"status": "false"},

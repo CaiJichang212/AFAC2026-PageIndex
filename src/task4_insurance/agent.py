@@ -147,7 +147,7 @@ def answer_question(
     audit_fact_cache_hits: list[dict[str, Any]] = []
 
     _gate_codes = {"mcq_multi_true", "multi_all_unknown", "tf_both_unknown",
-                   "answer_all_false", "answer_status_conflict",
+                   "answer_all_false", "answer_no_true_status", "answer_status_conflict",
                    "mutex_value_conflict", "interval_boundary_violation",
                    "out_of_scope_evidence_ref", "unit_mix_without_conversion"}
 
@@ -409,6 +409,7 @@ _REFINE_TRIGGER_CODES = {
     "multi_all_unknown",
     "tf_both_unknown",
     "answer_all_false",
+    "answer_no_true_status",
 }
 
 

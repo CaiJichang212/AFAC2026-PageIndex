@@ -905,4 +905,20 @@ def check_answer_judgement_consistency(
                 option_ids=sorted(answer_letters),
             )
         )
+    # answer_no_true_status: 任何"答案含字母 + 无 true 选项"组合都告警
+    # （覆盖 ins_a_020 的"3 false + 1 unknown 仍输出 D"等隐式矛盾）。
+    if (
+        not true_letters
+        and answer_letters
+        and not any(i.code == "answer_all_false" for i in issues)
+    ):
+        issues.append(
+            RuleIssue(
+                code="answer_no_true_status",
+                message=(
+                    f"无任何 status=true 选项（含 unknown），但模型仍输出 {sorted(answer_letters)}。"
+                ),
+                option_ids=sorted(answer_letters),
+            )
+        )
     return issues
