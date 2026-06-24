@@ -7,6 +7,7 @@ from task4_insurance.rules import (
     check_mutex_options,
     check_unit_consistency,
     enforce_interval_violation,
+    enforce_mcq_multi_true,
 )
 
 
@@ -155,6 +156,53 @@ def test_enforce_interval_violation_keeps_in_range():
     removed = enforce_interval_violation(question, statuses, issues)
     assert removed == []
     assert statuses["D"] == "true"  # 不被改
+
+
+# ---------- enforce_mcq_multi_true ----------
+
+
+def test_enforce_mcq_multi_true_prefers_numeric():
+    """fc_a_015 场景：A=主体评级 AAA，B=数值条款；应裁决到 B（数值 > 评级）。"""
+
+    question = _question(
+        answer_format="mcq",
+        options={
+            "A": "发行人主体信用等级为 AAA 级",
+            "B": "注册金额不超过 180 亿元",
+            "C": "公司名称为某某",
+            "D": "其它属性",
+        },
+    )
+    statuses = {"A": "true", "B": "true", "C": "false", "D": "false"}
+    judgements = {
+        "A": {"status": "true", "support_refs": [{"doc_id": "text01", "pages": "3"}]},
+        "B": {"status": "true", "support_refs": [{"doc_id": "text01", "pages": "1"}]},
+        "C": {"status": "false"},
+        "D": {"status": "false"},
+    }
+    issues = check_answer_judgement_consistency(question, judgements, "A")
+    winner = enforce_mcq_multi_true(question, statuses, judgements, issues)
+    assert winner == "B"
+    # 不退化：enforce 不修改 statuses（约束 §1.2）
+    assert statuses == {"A": "true", "B": "true", "C": "false", "D": "false"}
+
+
+def test_enforce_mcq_multi_true_returns_none_when_single_true():
+    question = _question(answer_format="mcq")
+    statuses = {"A": "true", "B": "false", "C": "false", "D": "false"}
+    judgements = {letter: {"status": statuses[letter]} for letter in "ABCD"}
+    issues = check_answer_judgement_consistency(question, judgements, "A")
+    assert enforce_mcq_multi_true(question, statuses, judgements, issues) is None
+
+
+def test_enforce_mcq_multi_true_only_for_mcq():
+    """multi/tf 模式下 enforce 必须返回 None（即使存在 mcq_multi_true）。"""
+
+    question = _question(answer_format="multi")
+    statuses = {"A": "true", "B": "true", "C": "false", "D": "false"}
+    judgements = {letter: {"status": statuses[letter]} for letter in "ABCD"}
+    issues = [type("I", (), {"code": "mcq_multi_true", "option_ids": ["A", "B"]})()]
+    assert enforce_mcq_multi_true(question, statuses, judgements, issues) is None
 
 
 # ---------- check_unit_consistency ----------

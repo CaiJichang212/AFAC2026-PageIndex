@@ -696,6 +696,56 @@ _UNIT_TOKENS = ("亿元", "万元", "千元", "百万元", "元")
 _UNIT_CONVERSION_KEYS = ("换算", "折算", "÷", "×10", "×1000", "×10000", "×100000000", "亿元为单位")
 
 
+_MCQ_NUMERIC_RE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:%|‰|元|亿|万|千|倍|个工作日|工作日|日|天|月|年|股)")
+_MCQ_RATING_RE = re.compile(r"\b(?:AAA|AA\+|AA|AA-|A\+|A|A-|BBB\+|BBB|BB|B|CCC)\b")
+_MCQ_DATE_RE = re.compile(r"(?:19|20)\d{2}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日")
+
+
+def _mcq_score_option_text(text: str) -> int:
+    """Heuristic for enforce_mcq_multi_true: numeric > rating > date > base."""
+
+    score = 0
+    if _MCQ_NUMERIC_RE.search(text):
+        score += 3
+    if _MCQ_RATING_RE.search(text):
+        score += 2
+    if _MCQ_DATE_RE.search(text):
+        score += 1
+    return score
+
+
+def enforce_mcq_multi_true(
+    question: Question,
+    statuses: dict[str, str],
+    judgements: dict[str, Any],
+    issues: list[RuleIssue],
+) -> str | None:
+    """Arbitrate single-choice questions that end up with ≥ 2 status=true options.
+
+    Returns the winning letter (caller writes it into recommended_answer). Does
+    NOT mutate ``statuses`` — true → false flips are forbidden here per §1.2.
+    Returns None when:
+      - question is not mcq, or
+      - no mcq_multi_true issue is present, or
+      - fewer than 2 status=true options exist (defensive guard).
+    """
+
+    if question.answer_format != "mcq":
+        return None
+    if not any(getattr(i, "code", "") == "mcq_multi_true" for i in issues):
+        return None
+    true_letters = [l for l, s in statuses.items() if s == TRUE_STATUS]
+    if len(true_letters) < 2:
+        return None
+    # Score every candidate option; ties → alphabetical for determinism.
+    scored: list[tuple[int, str]] = []
+    for letter in true_letters:
+        score = _mcq_score_option_text(question.options.get(letter, ""))
+        scored.append((score, letter))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return scored[0][1]
+
+
 def enforce_interval_violation(
     question: Question,
     statuses: dict[str, str],

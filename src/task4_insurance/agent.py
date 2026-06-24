@@ -17,6 +17,7 @@ from .rules import (
     RuleAuditResult,
     audit_option_judgements,
     enforce_interval_violation,
+    enforce_mcq_multi_true,
 )
 
 
@@ -167,14 +168,20 @@ def answer_question(
                 if isinstance(option_judgements.get(letter), dict):
                     option_judgements[letter]["status"] = "false"
             audit_gate_decisions.append(f"interval_violation_remove→{removed_interval}")
-            # Recompute recommended_answer from updated statuses for multi.
-            new_recommended = _audit.recommended_answer
-            if question.answer_format == "multi":
+        # ---- mcq_multi_true 仲裁（不修改 statuses，只覆盖 recommended_answer） ----
+        winner = enforce_mcq_multi_true(question, mutable_statuses, option_judgements, list(_audit.issues))
+        new_recommended = _audit.recommended_answer
+        if winner:
+            audit_gate_decisions.append(f"mcq_multi_true_pick→{winner}")
+            new_recommended = winner
+        if removed_interval or winner:
+            if removed_interval and question.answer_format == "multi":
                 true_letters = sorted(l for l, s in mutable_statuses.items() if s == "true")
                 new_recommended = "".join(true_letters)
-            elif question.answer_format == "mcq":
+            elif removed_interval and question.answer_format == "mcq" and not winner:
                 true_letters = [l for l, s in mutable_statuses.items() if s == "true"]
-                new_recommended = true_letters[0] if len(true_letters) == 1 else _audit.recommended_answer
+                if len(true_letters) == 1:
+                    new_recommended = true_letters[0]
             return replace(_audit, final_statuses=mutable_statuses, recommended_answer=new_recommended)
         return _audit
 
