@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from task4_insurance.question_loader import Question
+from task4_insurance.rules import (
+    check_answer_judgement_consistency,
+    check_interval_options,
+    check_mutex_options,
+    check_unit_consistency,
+)
+
+
+def _question(
+    *,
+    qid: str = "x_a_001",
+    domain: str = "financial_contracts",
+    answer_format: str = "multi",
+    options: dict[str, str] | None = None,
+) -> Question:
+    options = options or {"A": "选项 A", "B": "选项 B", "C": "选项 C", "D": "选项 D"}
+    return Question(
+        qid=qid,
+        domain=domain,
+        split="A",
+        question="测试题",
+        options=options,
+        answer_format=answer_format,
+        type="多选题",
+        doc_ids=["text01"],
+    )
+
+
+# ---------- check_mutex_options ----------
+
+
+def test_mutex_detects_same_unit_different_values():
+    question = _question(
+        options={
+            "A": "无关",
+            "B": "通知期限 10 日",
+            "C": "无关",
+            "D": "通知期限 5 日",
+        }
+    )
+    judgements = {
+        "A": {"status": "false"},
+        "B": {"status": "true"},
+        "C": {"status": "false"},
+        "D": {"status": "true"},
+    }
+    issues = check_mutex_options(question, judgements)
+    codes = {i.code for i in issues}
+    assert "mutex_value_conflict" in codes
+    impacted = {tuple(sorted(i.option_ids)) for i in issues if i.code == "mutex_value_conflict"}
+    assert ("B", "D") in impacted
+
+
+def test_mutex_ignores_when_only_one_true():
+    question = _question(
+        options={
+            "A": "通知期限 10 日",
+            "B": "通知期限 5 日",
+            "C": "无关",
+            "D": "无关",
+        }
+    )
+    judgements = {
+        "A": {"status": "true"},
+        "B": {"status": "false"},
+        "C": {"status": "false"},
+        "D": {"status": "false"},
+    }
+    assert check_mutex_options(question, judgements) == []
+
+
+# ---------- check_interval_options ----------
+
+
+def test_interval_detects_boundary_violation():
+    question = _question(
+        options={
+            "A": "无关",
+            "B": "无关",
+            "C": "无关",
+            "D": "资产负债率在 63% 至 66% 之间",
+        }
+    )
+    judgements = {
+        "A": {"status": "false"},
+        "B": {"status": "false"},
+        "C": {"status": "false"},
+        "D": {"status": "true"},
+    }
+    evidence_pages = [
+        {"page": 1, "content": "公司近三年资产负债率分别为 66.38%、65.54%、63.51%。"}
+    ]
+    issues = check_interval_options(question, judgements, evidence_pages)
+    assert any(i.code == "interval_boundary_violation" for i in issues)
+
+
+def test_interval_skips_when_no_boundary_text():
+    question = _question(options={"A": "无", "B": "无", "C": "无", "D": "无"})
+    judgements = {k: {"status": "true"} for k in "ABCD"}
+    assert check_interval_options(question, judgements, [{"page": 1, "content": ""}]) == []
+
+
+# ---------- check_unit_consistency ----------
+
+
+def test_unit_mix_without_conversion_flagged():
+    question = _question()
+    judgements = {
+        "A": {"status": "true", "calculation": "直接对比金额。"},
+        "B": {"status": "false", "calculation": ""},
+        "C": {"status": "false", "calculation": ""},
+        "D": {"status": "false", "calculation": ""},
+    }
+    evidence_pages = [
+        {"page": 1, "content": "营业收入 1,234,567 千元"},
+        {"page": 2, "content": "归属于上市公司股东的净利润 12.3 亿元"},
+    ]
+    issues = check_unit_consistency(question, judgements, evidence_pages)
+    assert any(i.code == "unit_mix_without_conversion" for i in issues)
+
+
+def test_unit_mix_with_conversion_passes():
+    question = _question()
+    judgements = {
+        "A": {"status": "true", "calculation": "1234567 千元换算为 12.35 亿元后比较。"},
+        "B": {"status": "false", "calculation": ""},
+        "C": {"status": "false", "calculation": ""},
+        "D": {"status": "false", "calculation": ""},
+    }
+    evidence_pages = [
+        {"page": 1, "content": "营业收入 1,234,567 千元"},
+        {"page": 2, "content": "净利润 12.3 亿元"},
+    ]
+    assert check_unit_consistency(question, judgements, evidence_pages) == []
+
+
+# ---------- check_answer_judgement_consistency ----------
+
+
+def test_consistency_detects_mcq_multi_true():
+    question = _question(answer_format="mcq")
+    judgements = {"A": {"status": "true"}, "B": {"status": "true"},
+                  "C": {"status": "false"}, "D": {"status": "false"}}
+    issues = check_answer_judgement_consistency(question, judgements, "A")
+    assert any(i.code == "mcq_multi_true" for i in issues)
+
+
+def test_consistency_detects_multi_all_unknown():
+    question = _question(answer_format="multi")
+    judgements = {k: {"status": "unknown"} for k in "ABCD"}
+    issues = check_answer_judgement_consistency(question, judgements, "ABCD")
+    assert any(i.code == "multi_all_unknown" for i in issues)
+
+
+def test_consistency_detects_tf_both_unknown():
+    question = _question(answer_format="tf", options={"A": "正确", "B": "错误"})
+    judgements = {"A": {"status": "unknown"}, "B": {"status": "unknown"}}
+    issues = check_answer_judgement_consistency(question, judgements, "B")
+    assert any(i.code == "tf_both_unknown" for i in issues)
+
+
+def test_consistency_detects_answer_all_false():
+    question = _question(answer_format="mcq")
+    judgements = {k: {"status": "false"} for k in "ABCD"}
+    issues = check_answer_judgement_consistency(question, judgements, "C")
+    assert any(i.code == "answer_all_false" for i in issues)
+
+
+def test_consistency_clean_case_returns_empty():
+    question = _question(answer_format="mcq")
+    judgements = {"A": {"status": "true"}, "B": {"status": "false"},
+                  "C": {"status": "false"}, "D": {"status": "false"}}
+    assert check_answer_judgement_consistency(question, judgements, "A") == []

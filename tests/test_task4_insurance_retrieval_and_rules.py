@@ -445,7 +445,10 @@ def test_multi_unknown_statuses_do_not_become_recommended_answer():
     )
 
     assert audit.recommended_answer == ""
-    assert audit.needs_self_check is False
+    # 2026-06-24 pipeline overhaul: multi 全 unknown 必须触发 refine/self_check，
+    # 不再保持 needs_self_check=False（spec §S1.2）。同时检查新加的 issue code。
+    assert audit.needs_self_check is True
+    assert any(issue.code == "multi_all_unknown" for issue in audit.issues)
 
 
 def test_premise_rule_rejects_transport_option_without_trigger_facts():

@@ -129,7 +129,7 @@ def test_inspect_question_prepares_only_question_doc_ids(monkeypatch, tmp_path):
     class FakeLLM:
         model_name = "fake-model"
 
-    def fake_answer_question(_question, _adapter, _llm):
+    def fake_answer_question(_question, _adapter, _llm, *, config=None, fact_cache=None):
         return AnswerResult(
             qid=_question.qid,
             answer="A",
@@ -174,7 +174,7 @@ def test_run_questions_can_filter_small_batch(monkeypatch, tmp_path):
     class FakeLLM:
         model_name = "fake-model"
 
-    def fake_answer_one(question, adapter, llm, audit):
+    def fake_answer_one(question, adapter, llm, audit, *, config=None, fact_cache=None):
         recorded["answered"].append(question.qid)
         return AnswerResult(
             qid=question.qid,
@@ -552,7 +552,7 @@ def test_run_questions_sorts_financial_doc_ids_without_int(monkeypatch, tmp_path
     class FakeLLM:
         model_name = "fake-model"
 
-    def fake_answer_one(question, adapter, llm, audit):
+    def fake_answer_one(question, adapter, llm, audit, *, config=None, fact_cache=None):
         recorded["answered"].append(question.qid)
         return AnswerResult(qid=question.qid, answer="A", usage=TokenUsage(1, 1, 2), evidence={}, raw_response={}, model_calls=[])
 
