@@ -15,6 +15,28 @@ from typing import Iterable
 _ALLOWED_STATUSES = frozenset({"true", "false"})
 _ALLOWED_CONFIDENCES = frozenset({"high", "medium"})
 
+# Per-domain synonym map used to widen render_for_prompt matching.
+# Keep entries narrow & domain-specific so research vocabulary does not
+# leak into financial_contracts and cause hallucinations.
+TERM_EQUIVALENCE: dict[str, dict[str, tuple[str, ...]]] = {
+    "research": {
+        "客户资金杠杆": ("除客户资金杠杆", "客户资金外杠杆"),
+        "除客户资金杠杆": ("客户资金杠杆", "客户资金外杠杆"),
+        "占比": ("贡献率", "份额"),
+        "贡献率": ("占比", "份额"),
+    },
+    "financial_reports": {
+        "现金分红": ("利润分配", "派发现金分红", "每10股派"),
+        "利润分配": ("现金分红", "派发现金分红", "每10股派"),
+        "每10股派": ("现金分红", "利润分配", "派发现金分红"),
+        "净利润 50%": ("按净利润 50%", "净利润的 50%", "净利润 50% 即"),
+    },
+    # 其它 domain 暂留空；按错题报告中的"术语漂移"实例逐步补充。
+    "financial_contracts": {},
+    "regulatory": {},
+    "insurance": {},
+}
+
 
 @dataclass(frozen=True)
 class FactEntry:
@@ -85,6 +107,26 @@ class FactCache:
     def lookup(self, doc_id: str, term: str) -> list[FactEntry]:
         return list(self._store.get((str(doc_id), str(term)), []))
 
+    def lookup_by_doc(self, doc_id: str) -> list[FactEntry]:
+        """Return every entry stored under ``doc_id`` regardless of term."""
+
+        target = str(doc_id)
+        results: list[FactEntry] = []
+        for (entry_doc, _term), bucket in self._store.items():
+            if entry_doc == target:
+                results.extend(bucket)
+        return results
+
+    def _expand_terms(self, term: str) -> list[str]:
+        """Term + domain-scoped synonyms (per TERM_EQUIVALENCE)."""
+
+        equiv = TERM_EQUIVALENCE.get(self.domain, {})
+        expansions: list[str] = [term]
+        for syn in equiv.get(term, ()):  # type: ignore[arg-type]
+            if syn not in expansions:
+                expansions.append(syn)
+        return expansions
+
     def reset(self) -> None:
         self._store.clear()
 
@@ -102,19 +144,48 @@ class FactCache:
         term_filter = [str(t) for t in terms if str(t)]
         seen_keys: set[tuple[str, str, int]] = set()
         lines: list[str] = []
-        for term in term_filter:
-            for doc_id in doc_filter:
-                for entry in self._store.get((doc_id, term), []):
-                    key = (entry.doc_id, entry.term, entry.page)
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    snippet = entry.snippet.replace("\n", " ").strip()
-                    if len(snippet) > max_chars_per_entry:
-                        snippet = snippet[:max_chars_per_entry]
-                    lines.append(
-                        f"[已核事实] doc={entry.doc_id} p.{entry.page} {entry.term}: {snippet}"
-                    )
-                    if len(lines) >= max_entries:
-                        return "\n".join(lines)
+        for raw_term in term_filter:
+            for candidate in self._expand_terms(raw_term):
+                for doc_id in doc_filter:
+                    for entry in self._store.get((doc_id, candidate), []):
+                        key = (entry.doc_id, entry.term, entry.page)
+                        if key in seen_keys:
+                            continue
+                        seen_keys.add(key)
+                        snippet = entry.snippet.replace("\n", " ").strip()
+                        if len(snippet) > max_chars_per_entry:
+                            snippet = snippet[:max_chars_per_entry]
+                        lines.append(
+                            f"[已核事实] doc={entry.doc_id} p.{entry.page} {entry.term}: {snippet}"
+                        )
+                        if len(lines) >= max_entries:
+                            return "\n".join(lines)
+        return "\n".join(lines)
+
+    def render_by_doc(
+        self,
+        doc_ids: Iterable[str],
+        *,
+        max_entries: int = 5,
+        max_chars_per_entry: int = 200,
+    ) -> str:
+        """Render facts grouped by doc_id, regardless of term/synonym matching."""
+
+        doc_filter = {str(d) for d in doc_ids}
+        seen_keys: set[tuple[str, str, int]] = set()
+        lines: list[str] = []
+        for doc_id in doc_filter:
+            for entry in self.lookup_by_doc(doc_id):
+                key = (entry.doc_id, entry.term, entry.page)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                snippet = entry.snippet.replace("\n", " ").strip()
+                if len(snippet) > max_chars_per_entry:
+                    snippet = snippet[:max_chars_per_entry]
+                lines.append(
+                    f"[已核事实] doc={entry.doc_id} p.{entry.page} {entry.term}: {snippet}"
+                )
+                if len(lines) >= max_entries:
+                    return "\n".join(lines)
         return "\n".join(lines)

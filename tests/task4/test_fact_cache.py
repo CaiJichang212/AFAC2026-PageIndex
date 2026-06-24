@@ -119,3 +119,75 @@ def test_write_keeps_distinct_qid_same_term():
     assert cache.write(qid="fc_a_011", **base) is True
     hits = cache.lookup("text03", "违约金条款")
     assert {h.qid for h in hits} == {"fc_a_010", "fc_a_011"}
+
+
+# ---------- Task 6: lookup_by_doc / render_by_doc / TERM_EQUIVALENCE ----------
+
+
+def test_lookup_by_doc_returns_all_terms():
+    cache = FactCache("financial_reports")
+    cache.write(qid="fin_a_007", doc_id="annual_catl_2025_report",
+                fact_kind="k1", term="每10股派息 69.57 元", page=117,
+                snippet="...", status="true", confidence="high")
+    cache.write(qid="fin_a_019", doc_id="annual_catl_2025_report",
+                fact_kind="k2", term="净利润 50%", page=58,
+                snippet="...", status="true", confidence="high")
+    entries = cache.lookup_by_doc("annual_catl_2025_report")
+    assert len(entries) == 2
+    assert {e.term for e in entries} == {"每10股派息 69.57 元", "净利润 50%"}
+
+
+def test_render_for_prompt_uses_term_equivalence_in_research():
+    """research 域：写入 '客户资金杠杆'，用同义词 '除客户资金杠杆' 查应命中。"""
+
+    cache = FactCache("research")
+    cache.write(qid="res_a_006", doc_id="pack2_text10",
+                fact_kind="leverage", term="客户资金杠杆", page=1,
+                snippet="2008-2025Q1-3 客户资金杠杆 1.56→4.09 倍",
+                status="true", confidence="high")
+    rendered = cache.render_for_prompt(
+        doc_ids=["pack2_text10"],
+        terms=["除客户资金杠杆"],
+        max_entries=5,
+        max_chars_per_entry=200,
+    )
+    assert rendered, "research 域应通过 TERM_EQUIVALENCE 命中同义词"
+    assert "客户资金杠杆" in rendered
+
+
+def test_term_equivalence_isolated_per_domain():
+    """同样的 term 在 financial_contracts 域不能命中 research 的同义映射。"""
+
+    cache = FactCache("financial_contracts")
+    cache.write(qid="fc_a_001", doc_id="text01",
+                fact_kind="leverage", term="客户资金杠杆", page=1,
+                snippet="...", status="true", confidence="high")
+    rendered = cache.render_for_prompt(
+        doc_ids=["text01"],
+        terms=["除客户资金杠杆"],
+        max_entries=5,
+        max_chars_per_entry=200,
+    )
+    # financial_contracts 没有该等价映射 → 不应命中
+    assert rendered == ""
+
+
+def test_render_by_doc_respects_max_entries():
+    cache = FactCache("financial_contracts")
+    for i in range(10):
+        cache.write(qid=f"fc_a_{i:03d}", doc_id="text03",
+                    fact_kind=f"k{i}", term=f"违约金{i}", page=170 + i,
+                    snippet=f"snippet {i}", status="true", confidence="high")
+    rendered = cache.render_by_doc(
+        doc_ids=["text03"], max_entries=5, max_chars_per_entry=200,
+    )
+    assert rendered.count("doc=") == 5
+
+
+def test_render_by_doc_filters_unknown_doc_id():
+    cache = FactCache("financial_contracts")
+    cache.write(qid="fc_a_001", doc_id="text03",
+                fact_kind="k", term="X", page=1,
+                snippet="snippet", status="true", confidence="high")
+    rendered = cache.render_by_doc(doc_ids=["text99"])
+    assert rendered == ""

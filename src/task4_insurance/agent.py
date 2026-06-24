@@ -190,15 +190,29 @@ def answer_question(
     if fact_cache is not None:
         cached_terms: list[str] = [question.question]
         cached_terms.extend(question.options.values())
-        verified_facts_text = fact_cache.render_for_prompt(
+        term_text = fact_cache.render_for_prompt(
             doc_ids=question.doc_ids,
             terms=cached_terms,
             max_entries=5,
             max_chars_per_entry=200,
         )
+        doc_text = fact_cache.render_by_doc(
+            doc_ids=question.doc_ids,
+            max_entries=5,
+            max_chars_per_entry=200,
+        )
+        verified_facts_text = term_text or ""
+        if doc_text and doc_text not in verified_facts_text:
+            verified_facts_text = (
+                f"{verified_facts_text}\n{doc_text}".strip()
+                if verified_facts_text
+                else doc_text
+            )
         if verified_facts_text:
             audit_triggers.append("fact_cache_inject")
-            audit_fact_cache_hits.append({"source": "prompt_inject", "text_len": len(verified_facts_text)})
+            audit_fact_cache_hits.append(
+                {"source": "prompt_inject", "text_len": len(verified_facts_text)}
+            )
 
     answer_payload = {
         "question": _question_payload(question),
