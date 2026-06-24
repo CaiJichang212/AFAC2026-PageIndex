@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from .agent import OpenAICompatibleLLM, answer_question
 from .audit import AuditWriter
 from .config import AppConfig
 from .domains import iter_domain_doc_ids, supported_domains
+from .fact_cache import FactCache
 from .pageindex_adapter import PageIndexAdapter
 from .question_loader import Question, load_questions
 
@@ -25,6 +27,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=None, help="OpenAI-compatible model name; defaults to docs/模型配置.md")
     parser.add_argument("--base-url", default=None, help="OpenAI-compatible base URL")
     parser.add_argument("--api-key-env", default=None, help="Environment variable name for API key")
+    parser.add_argument(
+        "--no-refine",
+        dest="enable_refine",
+        action="store_false",
+        default=True,
+        help="Disable second-pass refine retrieval (Stage 1 ablation)",
+    )
+    parser.add_argument(
+        "--no-fact-cache",
+        dest="enable_fact_cache",
+        action="store_false",
+        default=True,
+        help="Disable cross-question fact cache (Stage 1 ablation)",
+    )
     parser.add_argument(
         "--domain",
         choices=supported_domains(),
@@ -63,6 +79,11 @@ def main(argv: list[str] | None = None) -> int:
         model_name=args.model,
         base_url=args.base_url,
         api_key_env=args.api_key_env,
+    )
+    config = replace(
+        config,
+        enable_refine=bool(args.enable_refine),
+        enable_fact_cache=bool(args.enable_fact_cache),
     )
 
     if args.command == "prepare-index":
@@ -117,9 +138,10 @@ def _run_questions(
     )
     _timed(audit, "summary", "prepare_index", lambda: adapter.prepare_index(force=force_index, doc_ids=all_doc_ids))
     llm = OpenAICompatibleLLM(config)
+    fact_cache = FactCache(config.domain) if config.enable_fact_cache else None
 
     for question in questions:
-        _answer_one(question, adapter, llm, audit)
+        _answer_one(question, adapter, llm, audit, config=config, fact_cache=fact_cache)
     audit.write_answer_csv()
     print(json.dumps({"run_dir": str(run_dir), "answer_csv": str(run_dir / "answer.csv")}, ensure_ascii=False, indent=2))
     return 0
@@ -137,17 +159,32 @@ def _inspect_question(config: AppConfig, *, qid: str, run_id: str | None = None,
     adapter = PageIndexAdapter(config)
     _timed(audit, qid, "prepare_index", lambda: adapter.prepare_index(force=force_index, doc_ids=question_by_id[qid].doc_ids))
     llm = OpenAICompatibleLLM(config)
+    fact_cache = FactCache(config.domain) if config.enable_fact_cache else None
 
-    result = _answer_one(question_by_id[qid], adapter, llm, audit)
+    result = _answer_one(question_by_id[qid], adapter, llm, audit, config=config, fact_cache=fact_cache)
     audit.write_answer_csv()
     print(json.dumps({"qid": qid, "answer": result.answer, "run_dir": str(run_dir), "usage": result.usage.asdict()}, ensure_ascii=False, indent=2))
     return 0
 
 
-def _answer_one(question: Question, adapter: PageIndexAdapter, llm: OpenAICompatibleLLM, audit: AuditWriter):
+def _answer_one(
+    question: Question,
+    adapter: PageIndexAdapter,
+    llm: OpenAICompatibleLLM,
+    audit: AuditWriter,
+    *,
+    config: AppConfig | None = None,
+    fact_cache: FactCache | None = None,
+):
     started = time.perf_counter()
     try:
-        result = answer_question(question, adapter.scoped(question.doc_ids), llm)
+        result = answer_question(
+            question,
+            adapter.scoped(question.doc_ids),
+            llm,
+            config=config,
+            fact_cache=fact_cache,
+        )
     except Exception as exc:
         audit.record_error(question.qid, "answer_question", repr(exc))
         raise

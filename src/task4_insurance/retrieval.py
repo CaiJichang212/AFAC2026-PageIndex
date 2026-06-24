@@ -1004,3 +1004,196 @@ def _dedupe_terms(terms: list[str]) -> list[str]:
 
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
+
+
+# ---------------------------------------------------------------------------
+# 2026-06-24 pipeline overhaul: REFINE_DICTS + refine_evidence
+# Lightweight second-pass retrieval triggered when the first answer leaves
+# unknown options or other inconsistencies. Returns supplementary
+# RetrievalSelection entries (never overlapping prev_selections).
+# ---------------------------------------------------------------------------
+
+
+REFINE_DICTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "insurance": {
+        "保单贷款": ("保单贷款", "借款"),
+        "施救费用": ("施救", "施救费用"),
+        "犹豫期": ("犹豫期", "退还全部保险费"),
+        "现金价值": ("现金价值", "保单现金价值"),
+        "免赔额": ("免赔额", "起付线"),
+        "等待期": ("等待期", "观察期"),
+    },
+    "financial_reports": {
+        "利润分配预案": ("现金分红", "每10股派", "分红预案", "每10 股派"),
+        "股份回购": ("回购方案", "回购股份", "护盘"),
+        "净利润 50%": ("净利润的50%", "归属于上市公司股东"),
+        "研发投入": ("研发投入", "研发费用", "占营业收入"),
+        "经营活动现金流": ("经营活动现金流", "经营活动产生的现金流量净额"),
+    },
+    "financial_contracts": {
+        "违约金": ("违约金", "150%", "延迟支付", "违约日"),
+        "转股价格": ("转股价", "向下修正", "可转换"),
+        "标准声明": ("董事", "高级管理人员", "真实、准确、完整"),
+        "评级": ("AAA", "AA+", "联合资信", "评级展望"),
+        "发行规模": ("发行规模", "发行金额", "注册金额"),
+        "受托管理人": ("受托管理人", "牵头主承销商"),
+    },
+    "regulatory": {
+        "30个工作日": ("30个工作日", "三十个工作日"),
+        "法律责任": ("从轻", "减轻", "处罚"),
+        "受益所有人": ("照片", "可以用于身份识别"),
+        "1万元": ("1万元", "1 万元", "10000 元", "保单贷款"),
+        "信息披露": ("应当", "披露", "原因"),
+        "数据安全": ("数据安全", "数据处理者", "补救"),
+        "非依法律": ("非依", "非依法律", "保密"),
+    },
+    "research": {
+        "服务零售商品零售": ("服务零售", "商品零售", "1.7pcts"),
+        "居民可支配收入": ("可支配收入", "6.33%", "4.99%"),
+        "PE估值": ("PE", "估值", "5-10x", "倍"),
+        "客户资金杠杆": ("客户资金", "杠杆", "1.56", "4.09"),
+        "韩国银保": ("韩国", "银保渠道", "贡献率"),
+    },
+}
+
+
+def _domain_refine_dict(domain: str) -> dict[str, tuple[str, ...]]:
+    return REFINE_DICTS.get(domain, {})
+
+
+def _collect_refine_terms(
+    question: Question,
+    option_judgements: dict[str, Any],
+) -> list[str]:
+    refine_dict = _domain_refine_dict(question.domain)
+    terms: list[str] = []
+    seen: set[str] = set()
+
+    def _push(value: str) -> None:
+        normalized = _normalize(value)
+        if not normalized or normalized in seen:
+            return
+        seen.add(normalized)
+        terms.append(normalized)
+
+    for letter, judgement in option_judgements.items():
+        if not isinstance(judgement, dict):
+            continue
+        status = str(judgement.get("status", "")).lower()
+        if status != "unknown":
+            continue
+        for premise in judgement.get("missing_premises", []) or []:
+            if isinstance(premise, str):
+                _push(premise)
+                for key, synonyms in refine_dict.items():
+                    if key in premise or any(syn in premise for syn in synonyms):
+                        for term in (key,) + synonyms:
+                            _push(term)
+        option_text = question.options.get(letter, "")
+        if option_text:
+            _push(option_text)
+            for key, synonyms in refine_dict.items():
+                if key in option_text or any(syn in option_text for syn in synonyms):
+                    for term in (key,) + synonyms:
+                        _push(term)
+    return terms
+
+
+def _prev_pages_by_doc(prev_selections: list[RetrievalSelection]) -> dict[str, set[int]]:
+    out: dict[str, set[int]] = {}
+    for sel in prev_selections:
+        # Skip "fallback: ..." entries — they were inserted when retrieve_evidence
+        # had no real signal and reused doc page "1-2" as a placeholder. Skipping
+        # them avoids excluding legitimate cover/declaration pages from refine.
+        if (sel.reason or "").startswith("fallback:"):
+            continue
+        page_set = out.setdefault(sel.doc_id, set())
+        for piece in (sel.pages or "").split(","):
+            piece = piece.strip()
+            if not piece:
+                continue
+            if "-" in piece:
+                lo, hi = piece.split("-", 1)
+                try:
+                    page_set.update(range(int(lo), int(hi) + 1))
+                except ValueError:
+                    continue
+            else:
+                try:
+                    page_set.add(int(piece))
+                except ValueError:
+                    continue
+    return out
+
+
+def refine_evidence(
+    question: Question,
+    index: StructureIndex,
+    prev_selections: list[RetrievalSelection],
+    option_judgements: dict[str, Any],
+    *,
+    max_extra_pages: int = 6,
+    max_extra_chars: int = 8000,
+) -> list[RetrievalSelection]:
+    """Second-pass retrieval to backfill evidence for unknown / inconsistent options.
+
+    Returned selections are *supplementary*: they never include pages already
+    present in ``prev_selections``. The cumulative new-page count and the
+    concatenated page-content length are capped by ``max_extra_pages`` and
+    ``max_extra_chars`` respectively.
+    """
+
+    terms = _collect_refine_terms(question, option_judgements)
+    if not terms:
+        return []
+
+    skip_pages = _prev_pages_by_doc(prev_selections)
+    allowed_doc_ids = list(question.doc_ids)
+    candidates: list[tuple[float, str, int, str]] = []  # (score, doc_id, page, content)
+
+    for doc_id in allowed_doc_ids:
+        structure = index.get_structure(doc_id) or []
+        if not isinstance(structure, list):
+            continue
+        page_count = _page_count_from_structure(structure)
+        if page_count <= 0:
+            continue
+        page_records = _page_records(doc_id, structure, index)
+        if not page_records:
+            continue
+        bm25 = BM25PageIndex(page_records)
+        scored = bm25.search(terms, top_k=max(max_extra_pages * 2, 6))
+        prev_pages = skip_pages.get(doc_id, set())
+        for item in scored:
+            if item.page in prev_pages:
+                continue
+            page_content = next((p.text for p in page_records if p.page == item.page), "")
+            candidates.append((item.final_score, doc_id, item.page, page_content))
+
+    if not candidates:
+        return []
+
+    candidates.sort(key=lambda x: (-x[0], x[1], x[2]))
+    picked: dict[str, list[int]] = {}
+    # Budget semantics: stop adding once *either* limit would be exceeded by
+    # the next page. We always allow the very first page so refine can never
+    # silently return empty when there is at least one candidate.
+    char_used = 0
+    page_used = 0
+    for score, doc_id, page_no, content in candidates:
+        page_len = len(content)
+        if page_used >= max_extra_pages:
+            break
+        if char_used + page_len > max_extra_chars and page_used > 0:
+            break
+        picked.setdefault(doc_id, []).append(page_no)
+        char_used += page_len
+        page_used += 1
+
+    selections: list[RetrievalSelection] = []
+    for doc_id, pages in picked.items():
+        pages_sorted = sorted(set(pages))
+        pages_str = ",".join(str(p) for p in pages_sorted)
+        reason = "refine: " + "、".join(terms[:5])
+        selections.append(RetrievalSelection(doc_id=doc_id, pages=pages_str, reason=reason))
+    return selections

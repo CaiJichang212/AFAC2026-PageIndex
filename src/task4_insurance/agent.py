@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 from openai import OpenAI
 
 from .config import AppConfig
+from .fact_cache import FactCache
 from .question_loader import Question
-from .retrieval import RetrievalSelection, retrieve_evidence
-from .rules import RuleAuditResult, audit_option_judgements
+from .retrieval import RetrievalSelection, refine_evidence, retrieve_evidence
+from .rules import AuditLog, RuleAuditResult, audit_option_judgements
 
 
 LEGAL_ANSWER_RE = re.compile(r"[A-D]")
@@ -106,7 +107,14 @@ def normalize_answer(raw_answer: str, answer_format: str) -> str:
     raise ValueError(f"Unsupported answer_format: {answer_format!r}")
 
 
-def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> AnswerResult:
+def answer_question(
+    question: Question,
+    index: IndexReader,
+    llm: JsonLLM,
+    *,
+    config: AppConfig | None = None,
+    fact_cache: FactCache | None = None,
+) -> AnswerResult:
     guard = RetrievalGuard(set(question.doc_ids))
     allowed_doc_ids = guard.validate_doc_ids(question.doc_ids)
     selections = [
@@ -126,11 +134,42 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
             page_record["doc_id"] = selection.doc_id
             pages.append(page_record)
 
+    audit_triggers: list[str] = []
+    audit_refine_pages: dict[str, str] = {}
+    audit_gate_decisions: list[str] = []
+    audit_fact_cache_hits: list[dict[str, Any]] = []
+
+    _gate_codes = {"mcq_multi_true", "multi_all_unknown", "tf_both_unknown",
+                   "answer_all_false", "answer_status_conflict",
+                   "mutex_value_conflict", "interval_boundary_violation",
+                   "out_of_scope_evidence_ref", "unit_mix_without_conversion"}
+
+    def _record_audit_triggers(_audit: RuleAuditResult) -> None:
+        for issue in _audit.issues:
+            if issue.code in _gate_codes:
+                audit_triggers.append(issue.code)
+
+    # ---- fact_cache 注入 ----
+    verified_facts_text = ""
+    if fact_cache is not None:
+        cached_terms: list[str] = [question.question]
+        cached_terms.extend(question.options.values())
+        verified_facts_text = fact_cache.render_for_prompt(
+            doc_ids=question.doc_ids,
+            terms=cached_terms,
+            max_entries=5,
+            max_chars_per_entry=200,
+        )
+        if verified_facts_text:
+            audit_triggers.append("fact_cache_inject")
+            audit_fact_cache_hits.append({"source": "prompt_inject", "text_len": len(verified_facts_text)})
+
     answer_payload = {
         "question": _question_payload(question),
         "allowed_doc_ids": allowed_doc_ids,
         "page_selections": [selection.__dict__ for selection in selections],
         "evidence_pages": pages,
+        "verified_facts": verified_facts_text,
         "answer_format_rules": {
             "mcq": "return exactly one uppercase letter from A-D",
             "multi": "return all correct uppercase letters sorted with no separators",
@@ -147,11 +186,49 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         option_judgements,
         evidence_refs=answer_raw.get("evidence_refs", []),
         model_answer=str(answer_raw.get("answer", "")),
+        evidence_pages=pages,
     )
+    _record_audit_triggers(audit)
+
+    # ---- 二次定向召回 (refine retrieval) ----
+    refine_triggered = False
+    if config is not None and config.enable_refine and _should_refine(audit, option_judgements, answer_raw):
+        prev_selections = [
+            RetrievalSelection(doc_id=sel.doc_id, pages=sel.pages, reason=sel.reason)
+            for sel in selections
+        ]
+        extra = refine_evidence(
+            question,
+            index,
+            prev_selections,
+            option_judgements,
+            max_extra_pages=config.refine_max_pages,
+            max_extra_chars=config.refine_max_chars,
+        )
+        if extra:
+            refine_triggered = True
+            audit_triggers.append("refine")
+            for sel in extra:
+                audit_refine_pages[sel.doc_id] = sel.pages
+                selections.append(PageSelection(doc_id=sel.doc_id, pages=sel.pages, reason=sel.reason))
+                for page in index.get_pages(sel.doc_id, sel.pages):
+                    page_record = dict(page)
+                    page_record["doc_id"] = sel.doc_id
+                    pages.append(page_record)
+            # Refine 后强制走 self_check (spec §S1.1)
+            audit = RuleAuditResult(
+                final_statuses=audit.final_statuses,
+                issues=audit.issues,
+                needs_self_check=True,
+                recommended_answer=audit.recommended_answer,
+                audit_log=audit.audit_log,
+            )
 
     if audit.needs_self_check:
         self_check_payload = {
             **answer_payload,
+            "page_selections": [selection.__dict__ for selection in selections],
+            "evidence_pages": pages,
             "previous_answer": answer_raw,
             "rule_issues": [issue.__dict__ for issue in audit.issues],
         }
@@ -159,6 +236,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         checked_usage = TokenUsage.from_mapping(checked_usage_raw)
         usage += checked_usage
         model_calls.append(_model_call("self_check", getattr(llm, "model_name", ""), checked_usage, raw_checked))
+        audit_triggers.append("self_check")
         answer_raw = checked_raw
         raw_answer = raw_checked
         option_judgements = _normalize_option_judgements(answer_raw.get("option_judgements", {}), question, fallback_answer=str(answer_raw.get("answer", "")))
@@ -167,7 +245,9 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
             option_judgements,
             evidence_refs=answer_raw.get("evidence_refs", []),
             model_answer=str(answer_raw.get("answer", "")),
+            evidence_pages=pages,
         )
+        _record_audit_triggers(audit)
 
     try:
         answer = _finalize_answer(question, answer_raw, audit)
@@ -177,6 +257,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         repair_usage = TokenUsage.from_mapping(repair_usage_raw)
         usage += repair_usage
         model_calls.append(_model_call("repair_answer", getattr(llm, "model_name", ""), repair_usage, raw_repair))
+        audit_triggers.append("repair_answer")
         answer_raw = repaired_raw
         raw_answer = raw_repair
         option_judgements = _normalize_option_judgements(repaired_raw.get("option_judgements", {}), question, fallback_answer=str(repaired_raw.get("answer", "")))
@@ -185,8 +266,72 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
             option_judgements,
             evidence_refs=answer_raw.get("evidence_refs", []),
             model_answer=str(answer_raw.get("answer", "")),
+            evidence_pages=pages,
         )
+        _record_audit_triggers(audit)
         answer = _finalize_answer(question, repaired_raw, audit)
+
+    # ---- tf 双 unknown 领域先验回退 ----
+    if question.answer_format == "tf":
+        statuses = audit.final_statuses
+        if all(statuses.get(letter, "unknown") == "unknown" for letter in question.options):
+            fallback_letter = _tf_domain_prior(question.domain)
+            if answer != fallback_letter:
+                audit_gate_decisions.append(
+                    f"tf_both_unknown_fallback→{fallback_letter} (domain prior for {question.domain})"
+                )
+                answer = fallback_letter
+
+    # ---- fact_cache 写入 ----
+    if fact_cache is not None:
+        for letter, judgement in option_judgements.items():
+            if not isinstance(judgement, dict):
+                continue
+            status = str(judgement.get("status", "")).lower()
+            confidence = str(answer_raw.get("confidence", "")).lower()
+            if status not in {"true", "false"}:
+                continue
+            if confidence not in {"high", "medium"}:
+                continue
+            refs = judgement.get("support_refs", []) or []
+            allowed = set(question.doc_ids)
+            for ref in refs:
+                if not isinstance(ref, dict):
+                    continue
+                doc_id = str(ref.get("doc_id", ""))
+                if doc_id not in allowed:
+                    continue
+                pages_str = str(ref.get("pages", ""))
+                first_page = _first_page_int(pages_str)
+                if first_page <= 0:
+                    continue
+                term = question.options.get(letter, "")[:80]
+                if not term:
+                    continue
+                snippet = str(judgement.get("calculation", ""))[:200]
+                wrote = fact_cache.write(
+                    qid=question.qid,
+                    doc_id=doc_id,
+                    fact_kind=f"option_{letter}",
+                    term=term,
+                    page=first_page,
+                    snippet=snippet,
+                    status=status,
+                    confidence=confidence,
+                )
+                if wrote:
+                    audit_fact_cache_hits.append(
+                        {"qid": question.qid, "doc_id": doc_id, "term": term, "page": first_page, "source": "write"}
+                    )
+
+    # ---- 一致性闸门 issue codes 已通过 _record_audit_triggers 在每个阶段累积进 audit_triggers ----
+
+    audit_log = AuditLog(
+        triggers=tuple(dict.fromkeys(audit_triggers)),
+        refine_added_pages=dict(audit_refine_pages),
+        gate_decisions=tuple(audit_gate_decisions),
+        fact_cache_hits=tuple(audit_fact_cache_hits),
+    )
 
     allowed_doc_ids = set(question.doc_ids)
     raw_evidence_refs = answer_raw.get("evidence_refs", [])
@@ -206,6 +351,7 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         "confidence": answer_raw.get("confidence", ""),
         "rule_issues": [issue.__dict__ for issue in audit.issues],
         "final_statuses": audit.final_statuses,
+        "audit_log": asdict(audit_log),
     }
     return AnswerResult(
         qid=question.qid,
@@ -215,6 +361,52 @@ def answer_question(question: Question, index: IndexReader, llm: JsonLLM) -> Ans
         raw_response={"retrieval": [selection.__dict__ for selection in selections], "answer": answer_raw, "raw": raw_answer},
         model_calls=model_calls,
     )
+
+
+_REFINE_TRIGGER_CODES = {
+    "answer_status_conflict",
+    "out_of_scope_evidence_ref",
+    "mcq_multi_true",
+    "multi_all_unknown",
+    "tf_both_unknown",
+    "answer_all_false",
+}
+
+
+def _should_refine(audit: RuleAuditResult, option_judgements: dict[str, Any], answer_raw: dict[str, Any]) -> bool:
+    if any(str(j.get("status", "")).lower() == "unknown" for j in option_judgements.values() if isinstance(j, dict)):
+        return True
+    if any(issue.code in _REFINE_TRIGGER_CODES for issue in audit.issues):
+        return True
+    confidence = str(answer_raw.get("confidence", "")).lower()
+    if confidence in {"low", "unknown", ""}:
+        return True
+    return False
+
+
+_TF_DOMAIN_PRIORS = {
+    "insurance": "A",
+    "financial_contracts": "A",
+    "regulatory": "B",
+    "financial_reports": "B",
+    "research": "B",
+}
+
+
+def _tf_domain_prior(domain: str) -> str:
+    return _TF_DOMAIN_PRIORS.get(domain, "B")
+
+
+def _first_page_int(pages: str) -> int:
+    if not pages:
+        return 0
+    first = pages.split(",", 1)[0].strip()
+    if "-" in first:
+        first = first.split("-", 1)[0].strip()
+    try:
+        return int(first)
+    except ValueError:
+        return 0
 
 
 class OpenAICompatibleLLM:

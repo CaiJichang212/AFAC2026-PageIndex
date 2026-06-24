@@ -30,6 +30,10 @@ class AppConfig:
     model_name: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     api_key_env: str = DEFAULT_API_KEY_ENV
+    enable_refine: bool = True
+    enable_fact_cache: bool = True
+    refine_max_pages: int = 6
+    refine_max_chars: int = 8000
 
     @classmethod
     def default(

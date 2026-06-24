@@ -40,11 +40,28 @@ class RuleIssue:
 
 
 @dataclass(frozen=True)
+class AuditLog:
+    """Structured trace of rule-driven decisions for one question.
+
+    All fields default to empty tuples / dicts so the dataclass can be
+    instantiated without arguments at the start of ``answer_question`` and
+    progressively populated by constructing a new instance with extra fields.
+    Tuples are used for immutable lists so frozen-dataclass equality works.
+    """
+
+    triggers: tuple[str, ...] = ()
+    refine_added_pages: dict[str, str] = field(default_factory=dict)
+    gate_decisions: tuple[str, ...] = ()
+    fact_cache_hits: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class RuleAuditResult:
     final_statuses: dict[str, str]
     issues: list[RuleIssue]
     needs_self_check: bool
     recommended_answer: str
+    audit_log: AuditLog | None = None
 
 
 def audit_option_judgements(
@@ -53,26 +70,55 @@ def audit_option_judgements(
     *,
     evidence_refs: list[dict[str, Any]] | None = None,
     model_answer: str | None = None,
+    evidence_pages: list[dict[str, Any]] | None = None,
 ) -> RuleAuditResult:
     if question.domain == "insurance":
-        return _audit_insurance(question, option_judgements)
-    if question.domain == "financial_reports":
-        return _audit_generic_status_consistency(
+        base = _audit_insurance(question, option_judgements)
+    elif question.domain == "financial_reports":
+        base = _audit_generic_status_consistency(
             question,
             option_judgements,
             evidence_refs=evidence_refs or [],
             recommend_from_status=False,
             model_answer=model_answer,
         )
-    if question.domain in {"financial_contracts", "regulatory", "research"}:
-        return _audit_generic_status_consistency(
+    elif question.domain in {"financial_contracts", "regulatory", "research"}:
+        base = _audit_generic_status_consistency(
             question,
             option_judgements,
             evidence_refs=evidence_refs or [],
             recommend_from_status=True,
             model_answer=model_answer,
         )
-    raise ValueError(f"Unsupported domain for audit: {question.domain!r}")
+    else:
+        raise ValueError(f"Unsupported domain for audit: {question.domain!r}")
+
+    extra_issues: list[RuleIssue] = []
+    extra_issues.extend(check_mutex_options(question, option_judgements))
+    extra_issues.extend(check_interval_options(question, option_judgements, evidence_pages or []))
+    extra_issues.extend(check_unit_consistency(question, option_judgements, evidence_pages or []))
+    extra_issues.extend(
+        check_answer_judgement_consistency(question, option_judgements, model_answer or "")
+    )
+    if not extra_issues:
+        return base
+    triggers_self_check_codes = {
+        "mcq_multi_true",
+        "multi_all_unknown",
+        "tf_both_unknown",
+        "answer_all_false",
+        "mutex_value_conflict",
+        "interval_boundary_violation",
+    }
+    needs_self_check = base.needs_self_check or any(i.code in triggers_self_check_codes for i in extra_issues)
+    merged_issues = list(base.issues) + extra_issues
+    return RuleAuditResult(
+        final_statuses=base.final_statuses,
+        issues=merged_issues,
+        needs_self_check=needs_self_check,
+        recommended_answer=base.recommended_answer,
+        audit_log=base.audit_log,
+    )
 
 
 def _audit_insurance(question: Question, option_judgements: dict[str, Any]) -> RuleAuditResult:
@@ -529,3 +575,213 @@ def _extract_option_total(option_text: str) -> float | None:
 
 def _parse_chinese_amount(raw: str) -> float:
     return float(raw)
+
+
+# ---------------------------------------------------------------------------
+# Contradiction detectors introduced by 2026-06-24 pipeline overhaul.
+# These functions are pure: they only emit RuleIssue entries based on the
+# inputs and never mutate the option_judgements dict. They are invoked by
+# audit_option_judgements at the end of each domain branch (see below).
+# ---------------------------------------------------------------------------
+
+
+_MUTEX_NUMBER_UNIT_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(个工作日|工作日|日|天|月|年|亿元|万元|千元|元|%|‰)"
+)
+
+
+def check_mutex_options(question: Question, option_judgements: dict[str, Any]) -> list[RuleIssue]:
+    """Detect contradictory true-true option pairs sharing the same numeric unit."""
+
+    statuses = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
+    true_letters = [letter for letter, status in statuses.items() if status == TRUE_STATUS]
+    if len(true_letters) < 2:
+        return []
+
+    extracted: dict[str, list[tuple[float, str]]] = {}
+    for letter in true_letters:
+        text = question.options.get(letter, "")
+        pairs: list[tuple[float, str]] = []
+        for match in _MUTEX_NUMBER_UNIT_RE.finditer(text):
+            try:
+                number = float(match.group(1))
+            except ValueError:
+                continue
+            unit = match.group(2)
+            pairs.append((number, unit))
+        if pairs:
+            extracted[letter] = pairs
+
+    issues: list[RuleIssue] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    letters = sorted(extracted)
+    for i in range(len(letters)):
+        for j in range(i + 1, len(letters)):
+            a, b = letters[i], letters[j]
+            common_units = {unit for _, unit in extracted[a]} & {unit for _, unit in extracted[b]}
+            for unit in common_units:
+                values_a = {value for value, u in extracted[a] if u == unit}
+                values_b = {value for value, u in extracted[b] if u == unit}
+                if values_a and values_b and values_a.isdisjoint(values_b):
+                    key = (a, b)
+                    if key in seen_pairs:
+                        continue
+                    seen_pairs.add(key)
+                    issues.append(
+                        RuleIssue(
+                            code="mutex_value_conflict",
+                            message=(
+                                f"选项 {a} 与 {b} 同时被判为 true，但在同一单位 ({unit}) 下数值互斥："
+                                f"{sorted(values_a)} vs {sorted(values_b)}"
+                            ),
+                            option_ids=[a, b],
+                        )
+                    )
+    return issues
+
+
+_INTERVAL_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[%‰]?\s*[至到~\-]\s*(\d+(?:\.\d+)?)\s*[%‰]?")
+_PERCENT_VALUE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[%‰]")
+
+
+def check_interval_options(
+    question: Question,
+    option_judgements: dict[str, Any],
+    evidence_pages: list[dict[str, Any]],
+) -> list[RuleIssue]:
+    """For options stating "在 X 至 Y 之间" claims, verify all hits stay within range."""
+
+    statuses = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in question.options}
+    evidence_text = " ".join(str(page.get("content", "")) for page in evidence_pages)
+    if not evidence_text:
+        return []
+
+    issues: list[RuleIssue] = []
+    for letter, text in question.options.items():
+        if statuses.get(letter) != TRUE_STATUS:
+            continue
+        interval_match = _INTERVAL_RE.search(text)
+        if not interval_match:
+            continue
+        try:
+            low = float(interval_match.group(1))
+            high = float(interval_match.group(2))
+        except ValueError:
+            continue
+        if low > high:
+            low, high = high, low
+        values: list[float] = []
+        for value_match in _PERCENT_VALUE_RE.finditer(evidence_text):
+            try:
+                values.append(float(value_match.group(1)))
+            except ValueError:
+                continue
+        if not values:
+            continue
+        violations = [v for v in values if v < low or v > high]
+        if violations:
+            issues.append(
+                RuleIssue(
+                    code="interval_boundary_violation",
+                    message=(
+                        f"选项 {letter} 声明区间 [{low}, {high}]，但证据中出现越界值：{violations}"
+                    ),
+                    option_ids=[letter],
+                )
+            )
+    return issues
+
+
+_UNIT_TOKENS = ("亿元", "万元", "千元", "百万元", "元")
+_UNIT_CONVERSION_KEYS = ("换算", "折算", "÷", "×10", "×1000", "×10000", "×100000000", "亿元为单位")
+
+
+def check_unit_consistency(
+    question: Question,
+    option_judgements: dict[str, Any],
+    evidence_pages: list[dict[str, Any]],
+) -> list[RuleIssue]:
+    """Flag option calculations that compare values across mixed monetary units without declaring a conversion."""
+
+    evidence_text = " ".join(str(page.get("content", "")) for page in evidence_pages)
+    used_units = {token for token in _UNIT_TOKENS if token in evidence_text}
+    if len(used_units) < 2:
+        return []
+
+    issues: list[RuleIssue] = []
+    for letter, judgement in option_judgements.items():
+        if not isinstance(judgement, dict):
+            continue
+        if _normalize_status(judgement) != TRUE_STATUS:
+            continue
+        calculation = str(judgement.get("calculation", ""))
+        if not calculation:
+            continue
+        if any(key in calculation for key in _UNIT_CONVERSION_KEYS):
+            continue
+        # No conversion language — flag potential unit mix.
+        issues.append(
+            RuleIssue(
+                code="unit_mix_without_conversion",
+                message=(
+                    f"选项 {letter} 的证据混用单位 {sorted(used_units)}，"
+                    "但 calculation 未声明换算/折算关系。"
+                ),
+                option_ids=[letter],
+            )
+        )
+    return issues
+
+
+def check_answer_judgement_consistency(
+    question: Question,
+    option_judgements: dict[str, Any],
+    model_answer: str,
+) -> list[RuleIssue]:
+    """Detect 4 classes of answer/judgement inconsistencies that should trigger refine or self_check."""
+
+    letters = list(question.options.keys())
+    statuses = {letter: _normalize_status(option_judgements.get(letter, {})) for letter in letters}
+    true_letters = [letter for letter in letters if statuses[letter] == TRUE_STATUS]
+    unknown_letters = [letter for letter in letters if statuses[letter] == UNKNOWN_STATUS]
+    answer_letters = set(LEGAL_ANSWER_RE.findall((model_answer or "").upper()))
+
+    issues: list[RuleIssue] = []
+    if question.answer_format == "mcq" and len(true_letters) >= 2:
+        issues.append(
+            RuleIssue(
+                code="mcq_multi_true",
+                message=f"单选题出现 {len(true_letters)} 个 status=true 选项：{true_letters}",
+                option_ids=list(true_letters),
+            )
+        )
+    if question.answer_format == "multi" and unknown_letters and len(unknown_letters) == len(letters):
+        issues.append(
+            RuleIssue(
+                code="multi_all_unknown",
+                message="多选题所有选项 status=unknown，需触发二次定向召回，禁止机械全选。",
+                option_ids=list(unknown_letters),
+            )
+        )
+    if question.answer_format == "tf" and len(unknown_letters) == len(letters):
+        issues.append(
+            RuleIssue(
+                code="tf_both_unknown",
+                message="判断题 A/B 均为 unknown，需触发二次召回；否则按领域先验回退。",
+                option_ids=list(unknown_letters),
+            )
+        )
+    if (
+        all(statuses[letter] == FALSE_STATUS for letter in letters)
+        and answer_letters
+    ):
+        issues.append(
+            RuleIssue(
+                code="answer_all_false",
+                message=(
+                    f"option_judgements 全为 false，但模型仍输出 {sorted(answer_letters)}。"
+                ),
+                option_ids=sorted(answer_letters),
+            )
+        )
+    return issues
