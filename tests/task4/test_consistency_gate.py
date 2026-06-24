@@ -323,8 +323,15 @@ def test_backwards_compatible_call_without_config_or_cache():
 
 
 # ---------- Task 7: 5 领域 prompt 含主规则约束句 ----------
+# 注：Task 7 的 4 段约束句在 v2 final run 中触发 LLM 拒答（23/100 题），违反
+# §1.2 不退化约束。Task 7 已回退；这些约束句常量仍保留在 agent.py 中，未来
+# 再做精简版小迭代。当前测试 skip。
 
 
+import pytest
+
+
+@pytest.mark.skip(reason="Task 7 prompt clauses reverted due to v2 final run regression")
 def test_all_domain_prompts_contain_main_rule_clause():
     """5 领域 × main/self_check 两阶段 = 10 个 prompt 必须含「主规则」约束句。"""
 
@@ -341,6 +348,7 @@ def test_all_domain_prompts_contain_main_rule_clause():
                 )
 
 
+@pytest.mark.skip(reason="Task 7 prompt clauses reverted due to v2 final run regression")
 def test_insurance_prompt_contains_symmetry_clause():
     from task4_insurance.agent import _system_prompt
 
@@ -349,6 +357,7 @@ def test_insurance_prompt_contains_symmetry_clause():
         assert "对称" in text, f"insurance/{stage} 缺少结构相似条款对称要求"
 
 
+@pytest.mark.skip(reason="Task 7 prompt clauses reverted due to v2 final run regression")
 def test_regulatory_prompt_contains_subset_clause():
     from task4_insurance.agent import _system_prompt
 
@@ -359,6 +368,7 @@ def test_regulatory_prompt_contains_subset_clause():
         )
 
 
+@pytest.mark.skip(reason="Task 7 prompt clauses reverted due to v2 final run regression")
 def test_research_prompt_references_verified_facts():
     from task4_insurance.agent import _system_prompt
 
