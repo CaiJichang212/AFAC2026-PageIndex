@@ -153,6 +153,16 @@ def test_summarize_nonleaf_writes_prefix_summary():
     assert "身故保险金" in node["prefix_summary"]
 
 
+def test_summarize_leaf_falls_back_to_front_sentences():
+    # 无关键词命中时，summary 应保留前若干句而非仅标题
+    node = {"title": "5.5 宣告死亡处理", "text": "本条规定的处理流程如下。被保险人下落不明需经法院宣告死亡。其他补充说明。"}
+    summarize_node(node, {"身故保险金"})  # 关键词不在 text 中
+    assert node["summary"] != "5.5 宣告死亡处理"
+    assert "宣告死亡" in node["summary"]
+    assert len(node["summary"]) <= 300
+
+
+
 def test_doc_description_format_and_appendix():
     structure = [{"title": "平安e生保条款", "text": "免赔额 等待期", "nodes": []}]
     desc = build_doc_description("5", structure, {"免赔额", "等待期"}, has_appendix=False)

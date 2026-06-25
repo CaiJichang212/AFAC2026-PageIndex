@@ -310,9 +310,11 @@ def summarize_node(node: dict, keywords: set[str]) -> None:
             parts.append("关键词：" + "、".join(hits))
         node["prefix_summary"] = " | ".join(parts)[:400]
     else:
-        # 叶子：标题 + 命中关键词 + 关键句
-        sentences = re.split(r"[。；！？\n]", text)
-        key_sentences = [s.strip() for s in sentences if s.strip() and any(kw in s for kw in keywords)]
+        # 叶子：标题 + 命中关键词 + 关键句；无命中则回退前若干句
+        sentences = [s.strip() for s in re.split(r"[。；！？\n]", text) if s.strip()]
+        key_sentences = [s for s in sentences if any(kw in s for kw in keywords)]
+        if not key_sentences:
+            key_sentences = sentences[:2]  # 无关键词回退前两句
         hits = [kw for kw in keywords if kw in text]
         parts = [title]
         if hits:
