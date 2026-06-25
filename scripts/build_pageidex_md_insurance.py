@@ -284,6 +284,85 @@ def write_node_ids(structure: list[dict]) -> None:
         _dfs(root)
 
 
+def summarize_node(node: dict, keywords: set[str]) -> None:
+    """叶子写 summary（≤300 字符）；非叶子写 prefix_summary（≤400 字符）。"""
+    children = node.get("nodes")
+    text = node.get("text", "")
+    title = node.get("title", "")
+
+    if children:
+        # 非叶子：前导文本 + 子节点标题概览 + 命中关键词
+        prefix = text.strip()[:200]
+        child_titles = "、".join(c.get("title", "") for c in children[:5])
+        hits = [
+            kw
+            for kw in keywords
+            if kw in text or any(kw in c.get("title", "") for c in children)
+        ]
+        parts = []
+        if prefix:
+            parts.append(prefix)
+        parts.append("子节点：" + child_titles)
+        if hits:
+            parts.append("关键词：" + "、".join(hits))
+        node["prefix_summary"] = " | ".join(parts)[:400]
+    else:
+        # 叶子：标题 + 命中关键词 + 关键句
+        sentences = re.split(r"[。；！？\n]", text)
+        key_sentences = [s.strip() for s in sentences if s.strip() and any(kw in s for kw in keywords)]
+        hits = [kw for kw in keywords if kw in text]
+        parts = [title]
+        if hits:
+            parts.append("命中：" + "、".join(hits))
+        parts.extend(key_sentences[:3])
+        summary = " ".join(p for p in parts if p).strip()
+        if len(summary) > 300:
+            summary = summary[:297] + "…"
+        node["summary"] = summary
+        if "nodes" in node:
+            del node["nodes"]
+
+
+def _collect_text(node: dict) -> str:
+    parts = [node.get("title", ""), node.get("text", "")]
+    for c in node.get("nodes", []):
+        parts.append(_collect_text(c))
+    return " ".join(parts)
+
+
+def build_doc_description(
+    doc_name: str,
+    structure: list[dict],
+    keywords: set[str],
+    has_appendix: bool,
+) -> str:
+    """生成文档描述：<产品名>，包含<责任>…等内容。（含附录：<名>）。≤120 字符。"""
+    root_title = ""
+    for n in structure:
+        if n.get("level") == 1:
+            root_title = n.get("title", "")
+            break
+    if not root_title and structure:
+        root_title = structure[0].get("title", doc_name)
+
+    all_text = " ".join(_collect_text(n) for n in structure)
+    hits = [kw for kw in keywords if kw in all_text]
+    resp = "、".join(hits[:6])
+    desc = f"{root_title}，包含{resp}等内容。"
+
+    if has_appendix:
+        appendix_title = ""
+        for n in structure:
+            if n.get("title", "").startswith("附："):
+                appendix_title = n["title"][2:]
+                break
+        desc += f"（含附录：{appendix_title}）"
+
+    if len(desc) > 120:
+        desc = desc[:117] + "…"
+    return desc
+
+
 def preprocess_markdown(text: str) -> list[str]:
     """行保留式清洗：不删行，只做行内替换，返回与 text.split('\\n') 等长的行列表。
 

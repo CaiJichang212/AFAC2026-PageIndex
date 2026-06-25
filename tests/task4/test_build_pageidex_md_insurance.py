@@ -2,11 +2,13 @@ from pathlib import Path
 
 from build_pageidex_md_insurance import (
     Heading,
+    build_doc_description,
     build_tree,
     extract_insurance_headings,
     extract_node_text,
     load_question_keywords,
     preprocess_markdown,
+    summarize_node,
     write_node_ids,
 )
 
@@ -124,6 +126,39 @@ def test_build_tree_empty_fallback():
     assert len(tree) == 1
     assert tree[0]["node_id"] == "0000"
     assert "纯文本" in tree[0]["text"]
+
+
+def test_summarize_leaf_under_300_chars_and_has_keywords():
+    node = {
+        "title": "1.1.6 身故保险金",
+        "text": "若被保险人身故，我们按保单账户价值给付身故保险金。" * 20,
+    }
+    summarize_node(node, {"身故保险金", "保单账户价值"})
+    assert "身故保险金" in node["summary"]
+    assert len(node["summary"]) <= 300
+    assert "summary" in node and "nodes" not in node
+
+
+def test_summarize_nonleaf_writes_prefix_summary():
+    node = {
+        "title": "1.1 保险责任",
+        "text": "本节规定保险责任范围。",
+        "nodes": [{"title": "1.1.6 身故保险金"}, {"title": "1.1.7 失能护理"}],
+    }
+    summarize_node(node, {"保险责任"})
+    assert "prefix_summary" in node
+    assert "身故保险金" in node["prefix_summary"]
+
+
+def test_doc_description_format_and_appendix():
+    structure = [{"title": "平安e生保条款", "text": "免赔额 等待期", "nodes": []}]
+    desc = build_doc_description("5", structure, {"免赔额", "等待期"}, has_appendix=False)
+    assert desc.startswith("平安e生保条款")
+    assert "免赔额" in desc and "等待期" in desc
+    assert len(desc) <= 120
+    desc2 = build_doc_description("8", structure, {"免赔额"}, has_appendix=True)
+    assert "含附录" in desc2
+
 
 
 
