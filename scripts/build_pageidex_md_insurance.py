@@ -64,6 +64,24 @@ def load_question_keywords(questions_path: Path) -> set[str]:
     return keywords
 
 
+def preprocess_markdown(text: str) -> list[str]:
+    """行保留式清洗：不删行，只做行内替换，返回与 text.split('\\n') 等长的行列表。
+
+    - 图片 `![...](...)` 去除（保留同行其余文本）。
+    - `<sup>`/`<sub>` 去标签、留内部文本。
+    - 全角空格转半角；连续空白规整为单空格；去行首尾空白。
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        line = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", line)
+        line = re.sub(r"</?sup[^>]*>", "", line)
+        line = re.sub(r"</?sub[^>]*>", "", line)
+        line = line.replace("\u3000", " ")
+        line = re.sub(r"[ \t]+", " ", line)
+        out.append(line.strip())
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     return 0
 
