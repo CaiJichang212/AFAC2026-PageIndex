@@ -201,6 +201,89 @@ def extract_insurance_headings(lines: list[str]) -> list[Heading]:
     return headings
 
 
+def extract_node_text(nodes: list[Heading], lines: list[str]) -> list[dict]:
+    """按 line_num 区间切分 text；table 节点用自带 text；空列表回退单根。"""
+    if not nodes:
+        return [
+            {
+                "title": "正文",
+                "line_num": 1,
+                "level": 1,
+                "source": "root",
+                "text": "\n".join(lines),
+            }
+        ]
+    result: list[dict] = []
+    n = len(nodes)
+    for i, h in enumerate(nodes):
+        if h.text is not None:
+            text = h.text
+        else:
+            start = h.line_num - 1
+            end = nodes[i + 1].line_num if i + 1 < n else len(lines)
+            text = "\n".join(lines[start:end])
+        result.append(
+            {
+                "title": h.title,
+                "line_num": h.line_num,
+                "level": h.level,
+                "source": h.source,
+                "text": text,
+            }
+        )
+    return result
+
+
+def build_tree(nodes: list[dict]) -> list[dict]:
+    """栈式建树。
+
+    - 同名 # 一级重复根：合并入既有根，重复标题行从追加内容剔除。
+    - 第二个不同 # 一级标题：作为 "附：<原标题>" 的新根。
+    """
+    roots: list[dict] = []
+    stack: list[dict] = []
+    for node in nodes:
+        level = node["level"]
+        while stack and stack[-1]["level"] >= level:
+            stack.pop()
+        if not stack:
+            if level == 1 and roots:
+                match = next((r for r in roots if r["title"] == node["title"]), None)
+                if match:
+                    extra = node["text"]
+                    first = extra.split("\n", 1)[0]
+                    if first.strip().startswith("#"):
+                        extra = extra.split("\n", 1)[1] if "\n" in extra else ""
+                    match["text"] = (match["text"] + "\n" + extra).strip()
+                    stack = [match]
+                    continue
+                node["title"] = "附：" + node["title"]
+            roots.append(node)
+            stack = [node]
+        else:
+            stack[-1].setdefault("nodes", []).append(node)
+            stack.append(node)
+    return roots
+
+
+def write_node_ids(structure: list[dict]) -> None:
+    """DFS 先序写入 node_id（从 0000 起），原地改写；移除空 nodes。"""
+    counter = 0
+
+    def _dfs(node: dict) -> None:
+        nonlocal counter
+        node["node_id"] = str(counter).zfill(4)
+        counter += 1
+        children = node.get("nodes", [])
+        for child in children:
+            _dfs(child)
+        if "nodes" in node and not node["nodes"]:
+            del node["nodes"]
+
+    for root in structure:
+        _dfs(root)
+
+
 def preprocess_markdown(text: str) -> list[str]:
     """行保留式清洗：不删行，只做行内替换，返回与 text.split('\\n') 等长的行列表。
 

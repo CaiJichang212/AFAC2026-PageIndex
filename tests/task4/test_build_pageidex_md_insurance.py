@@ -2,9 +2,12 @@ from pathlib import Path
 
 from build_pageidex_md_insurance import (
     Heading,
+    build_tree,
     extract_insurance_headings,
+    extract_node_text,
     load_question_keywords,
     preprocess_markdown,
+    write_node_ids,
 )
 
 
@@ -76,5 +79,51 @@ def test_headings_skip_code_block_and_directory_with_spaces():
     hs = extract_insurance_headings(lines)
     titles = [h.title for h in hs]
     assert titles == ["正文标题", "1.1 保险责任"]
+
+
+def _nodes(lines):
+    return extract_insurance_headings(lines)
+
+
+def test_build_tree_and_node_ids_dfs_from_zero():
+    lines = ["# 根", "## 1.1 保险责任", "正文A", "1.1.6 身故保险金", "正文B"]
+    hs = _nodes(lines)
+    flat = extract_node_text(hs, lines)
+    tree = build_tree(flat)
+    write_node_ids(tree)
+    assert tree[0]["node_id"] == "0000"
+    assert tree[0]["nodes"][0]["node_id"] == "0001"
+    assert tree[0]["nodes"][0]["nodes"][0]["node_id"] == "0002"
+    leaf = tree[0]["nodes"][0]["nodes"][0]
+    assert "nodes" not in leaf
+    assert "身故保险金" in leaf["text"]
+
+
+def test_build_tree_duplicate_root_merged():
+    # 模拟 6.md：同名 # 一级标题出现两次
+    lines = ["# 太保团体百万医疗条款", "正文X", "# 太保团体百万医疗条款", "正文Y"]
+    tree = build_tree(extract_node_text(_nodes(lines), lines))
+    assert len(tree) == 1  # 合并为单根
+    combined = tree[0]["text"] + "".join(n["text"] for n in tree[0].get("nodes", []))
+    assert "正文X" in combined and "正文Y" in combined  # 后续内容并入根
+
+
+def test_build_tree_appendix_as_level1():
+    # 模拟 8.md：第二个不同 # 一级标题 → 附录 level1 节点
+    lines = ["# 营运交通意外险条款", "正文主", "# 人身保险伤残评定代码", "附录正文"]
+    tree = build_tree(extract_node_text(_nodes(lines), lines))
+    roots = [n for n in tree]
+    assert len(roots) == 2
+    assert roots[1]["title"].startswith("附：")
+
+
+def test_build_tree_empty_fallback():
+    lines = ["无任何标题的纯文本行"]
+    tree = build_tree(extract_node_text(_nodes(lines), lines))
+    write_node_ids(tree)
+    assert len(tree) == 1
+    assert tree[0]["node_id"] == "0000"
+    assert "纯文本" in tree[0]["text"]
+
 
 
