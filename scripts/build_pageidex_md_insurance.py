@@ -64,6 +64,143 @@ def load_question_keywords(questions_path: Path) -> set[str]:
     return keywords
 
 
+# 裸行可识别的条款/章节名（含固定词表与常见章节标题）
+_CLAUSE_NAMES: set[str] = FIXED_KEYWORDS | {
+    "释义",
+    "我们保什么",
+    "我们不保什么",
+}
+
+# 目录区标题（归一化去空白后匹配）
+_DIRECTORY_TITLES: set[str] = {"条款目录", "阅读指引"}
+
+
+@dataclass
+class Heading:
+    """识别出的标题节点。
+
+    table 来源的标题自带 text（取自表格内容单元格）；
+    其余来源 text 为 None，由 extract_node_text 按行切分填充。
+    """
+
+    title: str
+    line_num: int
+    level: int
+    source: str  # "atx" | "clause_num" | "clause_cn" | "appendix" | "keyword" | "table"
+    text: str | None = None
+
+
+def _clause_level(num: str) -> int:
+    """按条款编号段数推断 level：1段→3，2段→4，≥3段→5。"""
+    segments = num.rstrip(".").split(".")
+    return min(len(segments) + 2, 5)
+
+
+def _normalize_ws(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def extract_insurance_headings(lines: list[str]) -> list[Heading]:
+    """单遍扫描识别标题，level 一次性确定。
+
+    - 代码块内不识别。
+    - 目录区（"条款目录"/"阅读指引"）内不产出节点，遇到首个非目录 ATX 标题退出。
+    - 表格行：编号单元格 + 中文标题单元格 → 产出 table 节点，text 取内容单元格。
+    """
+    headings: list[Heading] = []
+    in_code = False
+    in_directory = False
+    last_level = 0
+
+    atx_re = re.compile(r"^(#{1,6})\s+(.+)$")
+    clause_num_re = re.compile(r"^(\d+(?:\.\d+)+)\s*(.*)$")
+    clause_cn_re = re.compile(r"^第[一二三四五六七八九十百]+条\s*(.*)$")
+    appendix_re = re.compile(r"^附表\s*\d*")
+    tr_re = re.compile(r"<tr>(.*?)</tr>", re.DOTALL)
+    td_re = re.compile(r"<td[^>]*>(.*?)</td>", re.DOTALL)
+
+    for idx, raw in enumerate(lines):
+        line_num = idx + 1
+        stripped = raw.strip()
+        if not stripped:
+            continue
+
+        # 代码块围栏
+        if stripped.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+
+        # ATX 标题
+        m = atx_re.match(stripped)
+        if m:
+            hashes = len(m.group(1))
+            title = m.group(2).strip()
+            level = hashes
+            norm = _normalize_ws(title)
+            if norm in _DIRECTORY_TITLES:
+                in_directory = True
+                continue  # 目录标题自身不产出节点
+            if in_directory:
+                in_directory = False  # 首个非目录 ATX 退出目录区
+            headings.append(Heading(title, line_num, level, "atx"))
+            last_level = level
+            continue
+
+        if in_directory:
+            continue
+
+        # 数字条款 1.1 / 2.4.2
+        m = clause_num_re.match(stripped)
+        if m:
+            num = m.group(1)
+            headings.append(Heading(stripped, line_num, _clause_level(num), "clause_num"))
+            last_level = headings[-1].level
+            continue
+
+        # 中文条款 第N条
+        m = clause_cn_re.match(stripped)
+        if m:
+            headings.append(Heading(stripped, line_num, 3, "clause_cn"))
+            last_level = 3
+            continue
+
+        # 附表
+        if appendix_re.match(stripped):
+            headings.append(Heading(stripped, line_num, 2, "appendix"))
+            last_level = 2
+            continue
+
+        # 表格行：编号单元格 + 中文标题
+        if "<table>" in stripped:
+            for tr in tr_re.findall(stripped):
+                cells = [c.strip() for c in td_re.findall(tr)]
+                if len(cells) < 2:
+                    continue
+                num = cells[0]
+                title = cells[1]
+                if re.match(r"^\d+(?:\.\d+)*\.?$", num) and re.search(r"[\u4e00-\u9fff]", title):
+                    body = cells[2] if len(cells) >= 3 else ""
+                    headings.append(
+                        Heading(f"{num} {title}", line_num, _clause_level(num), "table", text=body)
+                    )
+            # 表格行后 last_level 取最后一个 table 节点 level
+            if headings and headings[-1].source == "table":
+                last_level = headings[-1].level
+            continue
+
+        # 裸关键词/章节名
+        norm = _normalize_ws(stripped)
+        if norm in _CLAUSE_NAMES:
+            level = (last_level + 1) if last_level else 3
+            headings.append(Heading(stripped, line_num, level, "keyword"))
+            last_level = level
+            continue
+
+    return headings
+
+
 def preprocess_markdown(text: str) -> list[str]:
     """行保留式清洗：不删行，只做行内替换，返回与 text.split('\\n') 等长的行列表。
 
