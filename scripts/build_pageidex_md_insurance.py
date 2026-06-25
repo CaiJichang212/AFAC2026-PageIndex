@@ -6,6 +6,8 @@ docs/superpowers/plans/2026-06-25-pageidex-md-insurance.md。
 
 from __future__ import annotations
 
+import argparse
+import copy
 import json
 import re
 from dataclasses import dataclass
@@ -381,7 +383,147 @@ def preprocess_markdown(text: str) -> list[str]:
     return out
 
 
+def _count_nodes(structure: list[dict]) -> int:
+    def _c(node: dict) -> int:
+        return 1 + sum(_c(c) for c in node.get("nodes", []))
+
+    return sum(_c(root) for root in structure)
+
+
+def _strip_internal(node: dict) -> None:
+    node.pop("level", None)
+    node.pop("source", None)
+    for c in node.get("nodes", []):
+        _strip_internal(c)
+
+
+def _summarize_tree(structure: list[dict], keywords: set[str]) -> None:
+    def _walk(node: dict) -> None:
+        summarize_node(node, keywords)
+        for c in node.get("nodes", []):
+            _walk(c)
+
+    for root in structure:
+        _walk(root)
+
+
+def convert_one(md_path: Path, keywords: set[str], output_dir: Path) -> dict:
+    """转换单篇 Markdown 为 <doc_id>_structure.json，返回 manifest 条目。"""
+    md_path = Path(md_path)
+    doc_id = md_path.stem
+    text = md_path.read_text(encoding="utf-8")
+    lines = preprocess_markdown(text)
+    headings = extract_insurance_headings(lines)
+    flat = extract_node_text(headings, lines)
+    structure = build_tree(flat)
+    write_node_ids(structure)
+    _summarize_tree(structure, keywords)
+
+    has_appendix = any(n.get("title", "").startswith("附：") for n in structure)
+    doc_description = build_doc_description(doc_id, structure, keywords, has_appendix)
+
+    out_structure = copy.deepcopy(structure)
+    for root in out_structure:
+        _strip_internal(root)
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    out_path = output_dir / f"{doc_id}_structure.json"
+    out_path.write_text(
+        json.dumps(
+            {
+                "doc_name": doc_id,
+                "line_count": len(lines),
+                "doc_description": doc_description,
+                "structure": out_structure,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    return {
+        "doc_id": doc_id,
+        "input_path": str(md_path),
+        "output_path": str(out_path),
+        "line_count": len(lines),
+        "node_count": _count_nodes(structure),
+        "root_title": structure[0]["title"] if structure else "",
+        "has_appendix": has_appendix,
+    }
+
+
+def _tally_coverage(
+    structure: list[dict],
+    doc_id: str,
+    keywords: set[str],
+    coverage: dict[str, dict],
+) -> None:
+    def _walk(node: dict) -> None:
+        blob = " ".join(
+            [
+                node.get("title", ""),
+                node.get("text", ""),
+                node.get("summary", ""),
+                node.get("prefix_summary", ""),
+            ]
+        )
+        for kw in keywords:
+            if kw in blob:
+                coverage[kw]["docs"].add(doc_id)
+                coverage[kw]["node_count"] += 1
+        for c in node.get("nodes", []):
+            _walk(c)
+
+    for root in structure:
+        _walk(root)
+
+
+def convert_all(input_dir: Path, questions_path: Path, output_dir: Path) -> None:
+    """批量转换 *.md，写 _manifest.json 与 _stats.json。"""
+    keywords = load_question_keywords(questions_path)
+    input_dir = Path(input_dir)
+    md_files = sorted(
+        input_dir.glob("*.md"),
+        key=lambda p: int(p.stem) if p.stem.isdigit() else 0,
+    )
+
+    coverage = {kw: {"docs": set(), "node_count": 0} for kw in keywords}
+    documents: list[dict] = []
+    output_dir = Path(output_dir)
+    for md in md_files:
+        entry = convert_one(md, keywords, output_dir)
+        data = json.loads(
+            (output_dir / f"{entry['doc_id']}_structure.json").read_text(encoding="utf-8")
+        )
+        _tally_coverage(data["structure"], entry["doc_id"], keywords, coverage)
+        documents.append(entry)
+
+    (output_dir / "_manifest.json").write_text(
+        json.dumps({"documents": documents}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    stats = {
+        "keyword_coverage": {
+            kw: {"docs": sorted(v["docs"]), "node_count": v["node_count"]}
+            for kw, v in coverage.items()
+        },
+        "uncovered": [kw for kw, v in coverage.items() if not v["docs"]],
+    }
+    (output_dir / "_stats.json").write_text(
+        json.dumps(stats, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="构建 PageIndex 风格保险条款索引")
+    parser.add_argument("--input-dir", required=True)
+    parser.add_argument("--questions", required=True)
+    parser.add_argument("--output-dir", required=True)
+    args = parser.parse_args(argv)
+    convert_all(Path(args.input_dir), Path(args.questions), Path(args.output_dir))
     return 0
 
 

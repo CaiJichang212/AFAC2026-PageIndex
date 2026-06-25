@@ -1,9 +1,12 @@
+import json
 from pathlib import Path
 
 from build_pageidex_md_insurance import (
     Heading,
     build_doc_description,
     build_tree,
+    convert_all,
+    convert_one,
     extract_insurance_headings,
     extract_node_text,
     load_question_keywords,
@@ -158,6 +161,37 @@ def test_doc_description_format_and_appendix():
     assert len(desc) <= 120
     desc2 = build_doc_description("8", structure, {"免赔额"}, has_appendix=True)
     assert "含附录" in desc2
+
+
+def test_convert_one_writes_structure_json(tmp_path):
+    md = tmp_path / "1.md"
+    md.write_text("# 平安智盈金生\n## 1.1 保险责任\n身故保险金内容\n", encoding="utf-8")
+    out = tmp_path / "out"
+    entry = convert_one(md, {"身故保险金", "保险责任"}, out)
+    assert entry["doc_id"] == "1"
+    assert entry["node_count"] >= 1
+    data = json.loads((out / "1_structure.json").read_text(encoding="utf-8"))
+    assert data["doc_name"] == "1"
+    assert data["line_count"] >= 3
+    assert isinstance(data["structure"], list) and data["structure"]
+    assert data["structure"][0]["node_id"] == "0000"
+
+
+def test_convert_all_writes_manifest_and_stats(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "1.md").write_text("# A\n## 1.1 保险责任\n免赔额\n", encoding="utf-8")
+    (src / "2.md").write_text("# B\n等待期\n", encoding="utf-8")
+    q = tmp_path / "q.json"
+    q.write_text('[{"question":"免赔额","options":{"A":"等待期"}}]', encoding="utf-8")
+    out = tmp_path / "out"
+    convert_all(src, q, out)
+    assert (out / "1_structure.json").exists() and (out / "2_structure.json").exists()
+    manifest = json.loads((out / "_manifest.json").read_text(encoding="utf-8"))
+    assert len(manifest["documents"]) == 2
+    stats = json.loads((out / "_stats.json").read_text(encoding="utf-8"))
+    assert "免赔额" in stats["keyword_coverage"]
+
 
 
 
