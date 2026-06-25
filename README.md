@@ -64,7 +64,7 @@ load_questions(config)
 
 ## 环境准备
 
-- Python `>=3.11`，`uv`，环境变量 `ARK_API_KEY`
+- Python `>=3.11`，`uv`，环境变量 `ARK_API_KEY`,已经配置在`.zshrc`中或`.env`文件。
 - 默认开发模型（详见 [模型配置.md](file:///Users/lzc/TNTprojectZ/AprojectZ/AFAC2026-PageIndex/docs/%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE.md)）：
   - `model=ark-code-latest`，`base_url=https://ark.cn-beijing.volces.com/api/coding/v3`
   - 可用 `TASK4_MODEL` / `TASK4_BASE_URL` / `TASK4_API_KEY_ENV` 覆盖
