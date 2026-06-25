@@ -12,7 +12,9 @@
 可选参数：
     --src   原始 PDF 目录（默认 data/public_dataset_upload/raw/research）
     --dst   输出 Markdown 目录（默认 data/public_dataset_upload/md/research）
-    --batch 单批次上传文件数量上限（API 限制 ≤ 50，默认 20）
+    --batch 单批次上传文件数量上限（API 限制 ≤ 50，默认 50）
+    --workers 并发上传/下载线程数（默认 8）
+    --cooldown 批间冷却秒数（默认 5，避免触发 429）
     --token MinerU API token（默认从 .env / 环境变量 MinerU_TOKEN 读取，
             兼容 MINERU_TOKEN）
     --overwrite 已存在的输出 markdown 也重新解析
@@ -26,6 +28,7 @@ import re
 import sys
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -56,9 +59,10 @@ BATCH_RESULT_URL = f"{MINERU_BASE}/extract-results/batch"
 DEFAULT_SRC = Path("data/public_dataset_upload/raw/research")
 DEFAULT_DST = Path("data/public_dataset_upload/md/research")
 MAX_BATCH_SIZE = 50  # MinerU 单次上传申请上限
-POLL_INTERVAL = 10   # 轮询间隔（秒）
+POLL_INTERVAL = 5     # 轮询间隔（秒）— VLM 任务通常 <30s，5s 即可
 POLL_TIMEOUT = 60 * 60  # 单批轮询最长时间（秒）
 MAX_PAGES_PER_SPLIT = 180  # 单拆分文件最大页数（留 20 页余量避免刚好 200）
+DOWNLOAD_MAX_RETRIES = 3   # zip 下载失败重试次数
 
 
 @dataclass
@@ -253,18 +257,36 @@ def _request_upload_urls(sess: requests.Session, items: list[UploadItem]) -> tup
     return body["data"]["batch_id"], body["data"]["file_urls"]
 
 
-def _upload_files(items: list[UploadItem], urls: list[str]) -> None:
+def _upload_files(items: list[UploadItem], urls: list[str], workers: int = 8) -> None:
+    """并发上传文件到 OSS。"""
     if len(items) != len(urls):
         raise RuntimeError(f"上传链接数量({len(urls)})与文件数量({len(items)})不一致")
-    for it, url in zip(items, urls):
-        with open(it.src_path, "rb") as f:
-            # 注意：上传 OSS 不需要带 Authorization / Content-Type
-            put = requests.put(url, data=f, timeout=600)
-        if put.status_code not in (200, 201):
-            raise RuntimeError(
-                f"文件上传失败 {it.file_name} -> HTTP {put.status_code}: {put.text[:200]}"
-            )
-        print(f"[upload] {it.file_name} OK")
+
+    def _upload_one(it: UploadItem, url: str) -> tuple[UploadItem, Exception | None]:
+        try:
+            with open(it.src_path, "rb") as f:
+                # 注意：上传 OSS 不需要带 Authorization / Content-Type
+                put = requests.put(url, data=f, timeout=600)
+            if put.status_code not in (200, 201):
+                return it, RuntimeError(
+                    f"HTTP {put.status_code}: {put.text[:200]}"
+                )
+            return it, None
+        except Exception as exc:  # noqa: BLE001
+            return it, exc
+
+    errors: list[str] = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = [ex.submit(_upload_one, it, url) for it, url in zip(items, urls)]
+        for fut in as_completed(futures):
+            it, err = fut.result()
+            if err is None:
+                print(f"[upload] {it.file_name} OK")
+            else:
+                errors.append(f"{it.file_name}: {err}")
+                print(f"[upload-err] {it.file_name}: {err}")
+    if errors:
+        raise RuntimeError(f"上传失败 {len(errors)}/{len(items)}: {errors[:3]}")
 
 
 def _poll_batch(sess: requests.Session, batch_id: str) -> dict[str, dict]:
@@ -311,25 +333,39 @@ def _poll_batch(sess: requests.Session, batch_id: str) -> dict[str, dict]:
 
 
 def _download_md_from_zip(zip_url: str) -> str:
-    """下载解析结果 zip，提取 full.md 文本。"""
-    r = requests.get(zip_url, timeout=600)
-    r.raise_for_status()
-    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-        # 优先 full.md，否则取任意 .md
-        names = zf.namelist()
-        target = None
-        for n in names:
-            if n.endswith("full.md"):
-                target = n
-                break
-        if target is None:
-            for n in names:
-                if n.lower().endswith(".md"):
-                    target = n
-                    break
-        if target is None:
-            raise RuntimeError(f"zip 中未找到 markdown 文件: {names}")
-        return zf.read(target).decode("utf-8", errors="replace")
+    """下载解析结果 zip，提取 full.md 文本，带重试避免 IncompleteRead。"""
+    last_exc: Exception | None = None
+    for attempt in range(DOWNLOAD_MAX_RETRIES):
+        try:
+            r = requests.get(zip_url, timeout=600, stream=False)
+            r.raise_for_status()
+            content = r.content
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                # 优先 full.md，否则取任意 .md
+                names = zf.namelist()
+                target = None
+                for n in names:
+                    if n.endswith("full.md"):
+                        target = n
+                        break
+                if target is None:
+                    for n in names:
+                        if n.lower().endswith(".md"):
+                            target = n
+                            break
+                if target is None:
+                    raise RuntimeError(f"zip 中未找到 markdown 文件: {names}")
+                return zf.read(target).decode("utf-8", errors="replace")
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ConnectionError,
+            zipfile.BadZipFile,
+        ) as exc:
+            last_exc = exc
+            wait = 2 ** attempt
+            print(f"  [retry-dl] 下载失败 ({exc.__class__.__name__})，{wait}s 后重试")
+            time.sleep(wait)
+    raise RuntimeError(f"下载 zip 失败（{DOWNLOAD_MAX_RETRIES} 次重试后）: {last_exc}")
 
 
 def _save_markdown(md_text: str, target: Path) -> None:
@@ -337,15 +373,16 @@ def _save_markdown(md_text: str, target: Path) -> None:
     target.write_text(md_text, encoding="utf-8")
 
 
-def process_pdf_batch(sess: requests.Session, items: list[UploadItem]) -> None:
-    """批量处理 PDF：申请 URL -> 上传 -> 轮询 -> 下载 -> 保存。"""
+def process_pdf_batch(sess: requests.Session, items: list[UploadItem], workers: int = 8) -> None:
+    """批量处理 PDF：申请 URL -> 并发上传 -> 轮询 -> 并发下载 -> 保存。"""
     print(f"\n== 提交批次：{len(items)} 个 PDF ==")
     batch_id, urls = _request_upload_urls(sess, items)
     print(f"[batch] id={batch_id}")
-    _upload_files(items, urls)
+    _upload_files(items, urls, workers=workers)
     results_by_id = _poll_batch(sess, batch_id)
 
-    succeeded = 0
+    # 收集 done 的任务，准备并发下载
+    to_download: list[tuple[UploadItem, str]] = []
     failed: list[str] = []
     for it in items:
         info = results_by_id.get(it.data_id)
@@ -360,13 +397,28 @@ def process_pdf_batch(sess: requests.Session, items: list[UploadItem]) -> None:
         if not zip_url:
             failed.append(f"{it.file_name}（缺少 full_zip_url）")
             continue
+        to_download.append((it, zip_url))
+
+    succeeded = 0
+
+    def _dl_one(it: UploadItem, zip_url: str) -> tuple[UploadItem, str | Exception]:
         try:
             md_text = _download_md_from_zip(zip_url)
             _save_markdown(md_text, it.md_target)
-            print(f"[done] {it.file_name} -> {it.md_target}")
-            succeeded += 1
+            return it, "OK"
         except Exception as exc:  # noqa: BLE001
-            failed.append(f"{it.file_name}（下载/保存失败: {exc}）")
+            return it, exc
+
+    if to_download:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = [ex.submit(_dl_one, it, url) for it, url in to_download]
+            for fut in as_completed(futures):
+                it, result = fut.result()
+                if result == "OK":
+                    print(f"[done] {it.file_name} -> {it.md_target}")
+                    succeeded += 1
+                else:
+                    failed.append(f"{it.file_name}（下载/保存失败: {result}）")
 
     print(f"\n批次完成：成功 {succeeded}/{len(items)}")
     if failed:
@@ -401,7 +453,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--src", type=Path, default=DEFAULT_SRC)
     parser.add_argument("--dst", type=Path, default=DEFAULT_DST)
-    parser.add_argument("--batch", type=int, default=20)
+    parser.add_argument("--batch", type=int, default=MAX_BATCH_SIZE,
+                        help=f"单批次上传上限（≤{MAX_BATCH_SIZE}，默认 {MAX_BATCH_SIZE}）")
+    parser.add_argument("--workers", type=int, default=8,
+                        help="并发上传/下载线程数（默认 8）")
+    parser.add_argument("--cooldown", type=int, default=5,
+                        help="批间冷却秒数（默认 5）")
     parser.add_argument("--token", type=str, default=_read_token_from_env())
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
@@ -488,15 +545,14 @@ def main() -> int:
         for i in range(0, len(all_pdf_items), args.batch):
             chunk = all_pdf_items[i : i + args.batch]
             try:
-                process_pdf_batch(sess, chunk)
+                process_pdf_batch(sess, chunk, workers=args.workers)
             except Exception as exc:  # noqa: BLE001
                 print(f"[batch-error] {exc}", file=sys.stderr)
                 # 继续下一个批次
-            # 批间延迟，避免 API 限流（最后一批跳过）
-            if i + args.batch < len(all_pdf_items):
-                delay = 20
-                print(f"[cooldown] 批次结束，等待 {delay} 秒避免限流...")
-                time.sleep(delay)
+            # 批间冷却，避免 API 限流（最后一批跳过）
+            if i + args.batch < len(all_pdf_items) and args.cooldown > 0:
+                print(f"[cooldown] 批次结束，等待 {args.cooldown} 秒避免限流...")
+                time.sleep(args.cooldown)
 
         # ---- 合并拆分后的 Markdown ----
         if merge_map:
