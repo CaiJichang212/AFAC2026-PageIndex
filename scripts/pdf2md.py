@@ -116,10 +116,9 @@ def merge_markdown_parts(part_paths: list[Path], output_path: Path) -> None:
                 content = part_path.read_text(encoding="utf-8")
                 if idx > 0:
                     out_f.write("\n\n")
-                out_f.write(f"<!-- 第 {idx + 1}/{len(part_paths)} 部分 -->\n\n")
                 out_f.write(content)
             else:
-                out_f.write(f"\n\n<!-- 警告：第 {idx + 1} 部分缺失 -->\n\n")
+                print(f"  [warning] {output_path.name} 第 {idx + 1} 部分缺失")
     print(f"  [merge] 已合并 {len(part_paths)} 部分 -> {output_path}")
 
 
