@@ -1,0 +1,379 @@
+{
+  "text08": {
+    "doc_id": "text08",
+    "doc_info": {
+      "doc_name": "text08",
+      "line_count": 7664,
+      "doc_description": "苏州华亚智能科技股份有限公司发行股份及支付现金购买资产并募集配套资金暨关联交易报告书（草案）（注册稿），包含违约、发行股份购买资产、150%、资产减值补偿、董事、AAA等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 1,
+      "h2": 901,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 902
+    },
+    "tree_analysis": {
+      "total_nodes": 1049,
+      "header_nodes_count": 901,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 1049,
+      "max_depth": 5,
+      "max_text_length": 9270,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 1,
+      "examples": [
+        {
+          "level": 2,
+          "line_num": 49,
+          "text": "## 目 录"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text09": {
+    "doc_id": "text09",
+    "doc_info": {
+      "doc_name": "text09",
+      "line_count": 4124,
+      "doc_description": "金达威集团KINGDOMWAY，包含主体信用评级、19.59 元、26.99%、持有人会议、初始转股价、违约等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 4,
+      "h2": 577,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 581
+    },
+    "tree_analysis": {
+      "total_nodes": 627,
+      "header_nodes_count": 577,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 627,
+      "max_depth": 5,
+      "max_text_length": 19349,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 4,
+      "examples": [
+        {
+          "level": 1,
+          "line_num": 9,
+          "text": "# 厦门金达威集团股份有限公司"
+        },
+        {
+          "level": 1,
+          "line_num": 11,
+          "text": "# （住所：福建省厦门市海沧新阳工业区）"
+        },
+        {
+          "level": 1,
+          "line_num": 13,
+          "text": "# 向不特定对象发行可转换公司债券募集说明书"
+        },
+        {
+          "level": 2,
+          "line_num": 207,
+          "text": "## 目 录"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text10": {
+    "doc_id": "text10",
+    "doc_info": {
+      "doc_name": "text10",
+      "line_count": 7609,
+      "doc_description": "KEYUAN PHARMA，包含违约、发行股份购买资产、董事、43.24%、准确性、真实性等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 2,
+      "h2": 1117,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 1119
+    },
+    "tree_analysis": {
+      "total_nodes": 1247,
+      "header_nodes_count": 1117,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 1247,
+      "max_depth": 5,
+      "max_text_length": 29711,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 2,
+      "examples": [
+        {
+          "level": 1,
+          "line_num": 13,
+          "text": "# 山东科源制药股份有限公司发行股份购买资产并募集配套资金暨关联交易报告书（草案）"
+        },
+        {
+          "level": 2,
+          "line_num": 49,
+          "text": "## 目录"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text11": {
+    "doc_id": "text11",
+    "doc_info": {
+      "doc_name": "text11",
+      "line_count": 4105,
+      "doc_description": "Pansoft Company Limited，包含持有人会议、初始转股价、违约、转股价格、有条件赎回、董事等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 1,
+      "h2": 620,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 621
+    },
+    "tree_analysis": {
+      "total_nodes": 651,
+      "header_nodes_count": 620,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 651,
+      "max_depth": 5,
+      "max_text_length": 33541,
+      "oversized_nodes_count": 1,
+      "oversized_nodes": [
+        {
+          "title": "附件一：发行人及其子公司拥有的软件著作权清单",
+          "heading_level": 2,
+          "line_num": 4100,
+          "text_length": 33541,
+          "text": "## 附件一：发行人及其子公司拥有的软件著作权清单\n\n序号 著作权人 软件名称 取得方式 权利范围 开发完成日 首次发表日 登记号 | 1 普联软件 普联异构数据交换平台软件[简称:PanXI]V1."
+        }
+      ]
+    },
+    "missing_headers": {
+      "count": 1,
+      "examples": [
+        {
+          "level": 2,
+          "line_num": 167,
+          "text": "## 目 录"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text12": {
+    "doc_id": "text12",
+    "doc_info": {
+      "doc_name": "text12",
+      "line_count": 2353,
+      "doc_description": "陕西省国际信托股份有限公司重大资产重组报告书，包含违约、董事、准确性、真实性、利润总额、资产负债率等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 1,
+      "h2": 339,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 340
+    },
+    "tree_analysis": {
+      "total_nodes": 361,
+      "header_nodes_count": 339,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 361,
+      "max_depth": 5,
+      "max_text_length": 2721,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 1,
+      "examples": [
+        {
+          "level": 2,
+          "line_num": 25,
+          "text": "## 目 录"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text13": {
+    "doc_id": "text13",
+    "doc_info": {
+      "doc_name": "text13",
+      "line_count": 3587,
+      "doc_description": "2026年度中国铁路建设债券，包含持有人会议、违约、主体评级、董事、AAA、准确性等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 14,
+      "h2": 343,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 357
+    },
+    "tree_analysis": {
+      "total_nodes": 489,
+      "header_nodes_count": 341,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 489,
+      "max_depth": 5,
+      "max_text_length": 1812,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 16,
+      "examples": [
+        {
+          "level": 1,
+          "line_num": 3,
+          "text": "# 募集说明书"
+        },
+        {
+          "level": 2,
+          "line_num": 51,
+          "text": "## 目录"
+        },
+        {
+          "level": 1,
+          "line_num": 2745,
+          "text": "# 国开证券股份有限公司"
+        },
+        {
+          "level": 1,
+          "line_num": 2747,
+          "text": "# 基本授权书"
+        },
+        {
+          "level": 2,
+          "line_num": 2759,
+          "text": "##"
+        },
+        {
+          "level": 1,
+          "line_num": 2773,
+          "text": "# 国开证券股份有限公司"
+        },
+        {
+          "level": 1,
+          "line_num": 2867,
+          "text": "# 华泰联合证券有限责任公司"
+        },
+        {
+          "level": 1,
+          "line_num": 2887,
+          "text": "# 国泰海通证券股份有限公司文件"
+        },
+        {
+          "level": 1,
+          "line_num": 3067,
+          "text": "# 中国国际金融股份有限公司"
+        },
+        {
+          "level": 1,
+          "line_num": 3069,
+          "text": "# 授权书"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  },
+  "text14": {
+    "doc_id": "text14",
+    "doc_info": {
+      "doc_name": "text14",
+      "line_count": 4285,
+      "doc_description": "西部证券股份有限公司，包含主体信用评级、持有人会议、违约、主体评级、发行股份购买资产、董事等金融合同要素。"
+    },
+    "markdown_headers": {
+      "h1": 3,
+      "h2": 397,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 400
+    },
+    "tree_analysis": {
+      "total_nodes": 672,
+      "header_nodes_count": 397,
+      "nodes_without_line_num": 0,
+      "nodes_with_line_num": 672,
+      "max_depth": 5,
+      "max_text_length": 4546,
+      "oversized_nodes_count": 0,
+      "oversized_nodes": []
+    },
+    "missing_headers": {
+      "count": 3,
+      "examples": [
+        {
+          "level": 1,
+          "line_num": 7,
+          "text": "# 西部证券股份有限公司 年面向专业投资者公开发行公司债券（第二期）募集说明书"
+        },
+        {
+          "level": 2,
+          "line_num": 113,
+          "text": "## 目 录"
+        },
+        {
+          "level": 1,
+          "line_num": 4207,
+          "text": "# 评级授权委托书"
+        }
+      ]
+    },
+    "line_num_monotonicity": {
+      "is_monotonic": true,
+      "violation_count": 0,
+      "violations": []
+    }
+  }
+}

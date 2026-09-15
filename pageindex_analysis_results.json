@@ -1,0 +1,338 @@
+{
+  "text01": {
+    "doc_id": "text01",
+    "markdown_headers": {
+      "h1": 11,
+      "h2": 370,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 381
+    },
+    "tree_stats": {
+      "total_nodes": 527,
+      "max_depth": 4,
+      "max_text_length": 11405,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 11,
+      "missing_headers": [
+        {
+          "line_num": 11,
+          "level": 1,
+          "title": "科技创新公司债券（第一期）"
+        },
+        {
+          "line_num": 119,
+          "level": 2,
+          "title": "目录"
+        },
+        {
+          "line_num": 3929,
+          "level": 1,
+          "title": "广发证券股份有限公司"
+        },
+        {
+          "line_num": 3997,
+          "level": 1,
+          "title": "广发证券股份有限公司"
+        },
+        {
+          "line_num": 4001,
+          "level": 1,
+          "title": "关于聘任公司高级管理人员的决定"
+        },
+        {
+          "line_num": 4093,
+          "level": 1,
+          "title": "中国国际金融股份有限公司"
+        },
+        {
+          "line_num": 4107,
+          "level": 1,
+          "title": "中国国际金融股份有限公司"
+        },
+        {
+          "line_num": 4111,
+          "level": 1,
+          "title": "兹授权中国国际金融股份有限公司投资银行部执行负责人许佳投资银行部执行负责人宋黎签署与投资银行业务相关的协议和文件，"
+        },
+        {
+          "line_num": 4139,
+          "level": 1,
+          "title": "华泰联合证券有限责任公司"
+        },
+        {
+          "line_num": 4231,
+          "level": 1,
+          "title": "中信建投证券股份有限公司特别授权书"
+        },
+        {
+          "line_num": 4289,
+          "level": 1,
+          "title": "国泰海通证券股份有限公司文件"
+        }
+      ]
+    }
+  },
+  "text02": {
+    "doc_id": "text02",
+    "markdown_headers": {
+      "h1": 1,
+      "h2": 427,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 428
+    },
+    "tree_stats": {
+      "total_nodes": 709,
+      "max_depth": 4,
+      "max_text_length": 10868,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 1,
+      "missing_headers": [
+        {
+          "line_num": 113,
+          "level": 2,
+          "title": "目 录"
+        }
+      ]
+    }
+  },
+  "text03": {
+    "doc_id": "text03",
+    "markdown_headers": {
+      "h1": 8,
+      "h2": 421,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 429
+    },
+    "tree_stats": {
+      "total_nodes": 573,
+      "max_depth": 4,
+      "max_text_length": 14440,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 8,
+      "missing_headers": [
+        {
+          "line_num": 3,
+          "level": 1,
+          "title": "（厦门市思明区展鸿路82号厦门国际金融中心46层4610-4620单元"
+        },
+        {
+          "line_num": 5,
+          "level": 1,
+          "title": "2026年面向专业投资者公开发行公司债券"
+        },
+        {
+          "line_num": 134,
+          "level": 2,
+          "title": "目 录"
+        },
+        {
+          "line_num": 4067,
+          "level": 1,
+          "title": "广发证券股份有限公司"
+        },
+        {
+          "line_num": 4113,
+          "level": 1,
+          "title": "营业执照"
+        },
+        {
+          "line_num": 4148,
+          "level": 1,
+          "title": "广发证券股份有限公司"
+        },
+        {
+          "line_num": 4152,
+          "level": 1,
+          "title": "关于聘任公司高级管理人员的决定"
+        },
+        {
+          "line_num": 4323,
+          "level": 1,
+          "title": "联合资信评估股份有限公司"
+        }
+      ]
+    }
+  },
+  "text04": {
+    "doc_id": "text04",
+    "markdown_headers": {
+      "h1": 3,
+      "h2": 711,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 714
+    },
+    "tree_stats": {
+      "total_nodes": 806,
+      "max_depth": 4,
+      "max_text_length": 96048,
+      "large_nodes_gt_30000": 3,
+      "large_nodes_info": [
+        {
+          "index": 802,
+          "length": 53706,
+          "text_preview": "## 附录四 公司及其子公司拥有的境外注册商标\n\n序号 商标注册人 商标名称 国家/地区 类别 注册号 注册日 法律状态 | 1. Anker HK InfiniPower 日本 9 6684350 ..."
+        },
+        {
+          "index": 803,
+          "length": 96048,
+          "text_preview": "## 附录五 公司及其子公司拥有的境内专利\n\n序号 专利权人 专利名称 专利号 申请日 专利类型 法律状态 | 1. 发行人 头戴式耳机 ZL202330004295.X 2023.01.05 外观设..."
+        },
+        {
+          "index": 804,
+          "length": 33839,
+          "text_preview": "## 附录六 公司及其子公司拥有的境外专利\n\n序号 专利权人 地区/国家 专利名称 专利号 申请日 法律状态 | 1. 海翼智新 澳大利亚 Smart lock 202215930 2022.10.0..."
+        }
+      ],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 3,
+      "missing_headers": [
+        {
+          "line_num": 11,
+          "level": 1,
+          "title": "(湖南省长沙高新开发区尖山路39号长沙中电软件园有限公司一期七栋7楼701室3338"
+        },
+        {
+          "line_num": 13,
+          "level": 1,
+          "title": "向不特定对象发行可转换公司债券募集说明书"
+        },
+        {
+          "line_num": 167,
+          "level": 2,
+          "title": "目 录"
+        }
+      ]
+    }
+  },
+  "text05": {
+    "doc_id": "text05",
+    "markdown_headers": {
+      "h1": 2,
+      "h2": 814,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 816
+    },
+    "tree_stats": {
+      "total_nodes": 861,
+      "max_depth": 4,
+      "max_text_length": 20540,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 2,
+      "missing_headers": [
+        {
+          "line_num": 15,
+          "level": 1,
+          "title": "向不特定对象发行可转换公司债券"
+        },
+        {
+          "line_num": 254,
+          "level": 2,
+          "title": "目 录"
+        }
+      ]
+    }
+  },
+  "text06": {
+    "doc_id": "text06",
+    "markdown_headers": {
+      "h1": 2,
+      "h2": 507,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 509
+    },
+    "tree_stats": {
+      "total_nodes": 547,
+      "max_depth": 4,
+      "max_text_length": 23860,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 2,
+      "missing_headers": [
+        {
+          "line_num": 15,
+          "level": 1,
+          "title": "向不特定对象发行可转换公司债券"
+        },
+        {
+          "line_num": 211,
+          "level": 2,
+          "title": "目 录"
+        }
+      ]
+    }
+  },
+  "text07": {
+    "doc_id": "text07",
+    "markdown_headers": {
+      "h1": 2,
+      "h2": 623,
+      "h3": 0,
+      "h4": 0,
+      "h5": 0,
+      "h6": 0,
+      "total": 625
+    },
+    "tree_stats": {
+      "total_nodes": 703,
+      "max_depth": 4,
+      "max_text_length": 2115,
+      "large_nodes_gt_30000": 0,
+      "large_nodes_info": [],
+      "none_line_num_count": 0,
+      "none_line_num_nodes": [],
+      "line_num_monotonic": true,
+      "missing_headers_count": 2,
+      "missing_headers": [
+        {
+          "line_num": 49,
+          "level": 2,
+          "title": "目 录"
+        },
+        {
+          "line_num": 4239,
+          "level": 1,
+          "title": "第十七节 公司及各中介机构声明"
+        }
+      ]
+    }
+  }
+}
